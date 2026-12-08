@@ -1,0 +1,2593 @@
+{
+ "fetched_at": "2026-11-17T12:00:00.000Z",
+ "mode": "auto",
+ "heavy_at": "2026-11-17T11:55:00.000Z",
+ "changed": [],
+ "server": {
+  "name": "rational-trains-status",
+  "version": "0.9.2"
+ },
+ "product": "/tmp/example-product",
+ "calls": {
+  "status": {
+   "ok": true,
+   "data": {
+    "snapshot": {
+     "at": "2026-11-17T11:59:00.000Z",
+     "repo": "example-org/example-product",
+     "deployment": "example"
+    },
+    "sources": {
+     "journal": {
+      "ok": true,
+      "read_at": "2026-11-17T11:59:00.000Z",
+      "age_s": 30,
+      "error": null
+     },
+     "local": {
+      "ok": true,
+      "read_at": "2026-11-17T11:59:00.000Z",
+      "age_s": 1,
+      "error": null
+     }
+    },
+    "status": {
+     "generated_at": "2026-11-17T11:59:00.000Z",
+     "deployment": {
+      "repo": "example-org/example-product",
+      "deployment": "example",
+      "versions": {
+       "rt": "0.9.2",
+       "main": {
+        "version": "0.9.2",
+        "sha": "abc1234"
+       }
+      }
+     },
+     "trains": [
+      {
+       "train": 9103,
+       "state": "running",
+       "version": "0.9.3",
+       "kind": "standard",
+       "short_name": "Quiet Harbor Express",
+       "go": "xxx",
+       "lanes": [],
+       "heartbeat": {
+        "at": "2026-11-17T11:50:00.000Z",
+        "line": "1 of 3 done; 9127 in progress",
+        "load": {
+         "l1": 1.2,
+         "cores": 8
+        }
+       },
+       "critical_path": [
+        9127,
+        9128
+       ],
+       "cars": [
+        {
+         "car": 9126,
+         "place": 1,
+         "title": "Car 9126: a made-up change",
+         "depends": [],
+         "state": "merged",
+         "lane": null,
+         "pr": 9136,
+         "review": {
+          "rounds": 1,
+          "verdicts": [
+           {
+            "round": 1,
+            "reviewer": "sonnet",
+            "gate": "PASS",
+            "kept": 1,
+            "real": 1,
+            "false": 0,
+            "failed": null
+           },
+           {
+            "round": 1,
+            "reviewer": "kimi_agentic",
+            "gate": "FAIL (exit 1)",
+            "kept": 0,
+            "real": 0,
+            "false": 0,
+            "failed": "quota"
+           }
+          ]
+         },
+         "tests": {
+          "verdict": "PASSED",
+          "at": "2026-11-17T09:00:00.000Z"
+         },
+         "events": [],
+         "moments": [
+          {
+           "stage": "status_ready",
+           "at": "2026-11-17T10:00:00.000Z"
+          }
+         ],
+         "workflow": null,
+         "size": {
+          "said": "about 60 code lines"
+         }
+        },
+        {
+         "car": 9127,
+         "place": 2,
+         "title": "Car 9127: a made-up change",
+         "depends": [
+          9126
+         ],
+         "state": "ready",
+         "lane": null,
+         "pr": 9137,
+         "review": {
+          "rounds": 1,
+          "verdicts": [
+           {
+            "round": 1,
+            "reviewer": "sonnet",
+            "gate": "PASS",
+            "kept": 0,
+            "real": 0,
+            "false": 0,
+            "failed": null
+           },
+           {
+            "round": 1,
+            "reviewer": "kimi_agentic",
+            "gate": "FAIL (exit 1)",
+            "kept": 0,
+            "real": 0,
+            "false": 0,
+            "failed": "quota"
+           }
+          ]
+         },
+         "tests": {
+          "verdict": "PASSED",
+          "at": "2026-11-17T09:00:00.000Z"
+         },
+         "events": [],
+         "moments": [
+          {
+           "stage": "status_in_progress",
+           "at": "2026-11-17T11:00:00.000Z"
+          }
+         ],
+         "workflow": null,
+         "size": {
+          "said": null
+         }
+        },
+        {
+         "car": 9128,
+         "place": 3,
+         "title": "Car 9128: a made-up change",
+         "depends": [
+          9127
+         ],
+         "state": "planned",
+         "lane": null,
+         "pr": null,
+         "review": {
+          "rounds": null,
+          "verdicts": []
+         },
+         "tests": {
+          "verdict": null,
+          "at": null
+         },
+         "events": [],
+         "moments": [],
+         "workflow": null,
+         "size": {
+          "said": null
+         }
+        }
+       ],
+       "manual": null,
+       "closeout": null,
+       "roles": {
+        "conductor": {
+         "model": "model-a"
+        },
+        "developers": {
+         "model": "model-b",
+         "effort": "high"
+        }
+       },
+       "progress": {
+        "stages": [
+         {
+          "name": "go",
+          "dots": "●"
+         },
+         {
+          "name": "cars",
+          "dots": "●◐○",
+          "count": "1/3"
+         },
+         {
+          "name": "checks",
+          "dots": "○○○"
+         },
+         {
+          "name": "review",
+          "dots": "○○○"
+         },
+         {
+          "name": "triage",
+          "dots": "○"
+         },
+         {
+          "name": "release",
+          "dots": "○○"
+         },
+         {
+          "name": "stats",
+          "dots": "○"
+         },
+         {
+          "name": "retro",
+          "dots": "○"
+         },
+         {
+          "name": "arrived",
+          "dots": "○"
+         },
+         {
+          "name": "manual",
+          "dots": "○"
+         }
+        ],
+        "done": 2.5,
+        "of": 17,
+        "pct": 14,
+        "current": "cars"
+       }
+      },
+      {
+       "train": 9104,
+       "state": "ready",
+       "version": "0.9.4",
+       "kind": "standard",
+       "short_name": "Next Window",
+       "go": "x-",
+       "lanes": [],
+       "heartbeat": null,
+       "critical_path": [],
+       "cars": [
+        {
+         "car": 9129,
+         "place": 1,
+         "title": "Car 9129: a made-up change",
+         "depends": [],
+         "state": "planned",
+         "lane": null,
+         "pr": null,
+         "review": {
+          "rounds": null,
+          "verdicts": []
+         },
+         "tests": {
+          "verdict": null,
+          "at": null
+         },
+         "events": [],
+         "moments": [],
+         "workflow": null,
+         "size": {
+          "said": null
+         }
+        },
+        {
+         "car": 9130,
+         "place": 2,
+         "title": "Car 9130: a made-up change",
+         "depends": [
+          9129
+         ],
+         "state": "planned",
+         "lane": null,
+         "pr": null,
+         "review": {
+          "rounds": null,
+          "verdicts": []
+         },
+         "tests": {
+          "verdict": null,
+          "at": null
+         },
+         "events": [],
+         "moments": [],
+         "workflow": null,
+         "size": {
+          "said": null
+         }
+        }
+       ],
+       "manual": null,
+       "closeout": null,
+       "roles": null,
+       "progress": {
+        "stages": [
+         {
+          "name": "go",
+          "dots": "◐"
+         },
+         {
+          "name": "cars",
+          "dots": "○○",
+          "count": "0/2"
+         },
+         {
+          "name": "checks",
+          "dots": "○○○"
+         },
+         {
+          "name": "review",
+          "dots": "○○○"
+         },
+         {
+          "name": "triage",
+          "dots": "○"
+         },
+         {
+          "name": "release",
+          "dots": "○○"
+         },
+         {
+          "name": "stats",
+          "dots": "○"
+         },
+         {
+          "name": "retro",
+          "dots": "○"
+         },
+         {
+          "name": "arrived",
+          "dots": "○"
+         },
+         {
+          "name": "manual",
+          "dots": "○"
+         }
+        ],
+        "done": 0.5,
+        "of": 16,
+        "pct": 3,
+        "current": "go"
+       }
+      },
+      {
+       "train": 9102,
+       "state": "arrived",
+       "version": "0.9.2",
+       "kind": "cart",
+       "short_name": "Gauge Test Run",
+       "go": "xxx",
+       "lanes": [],
+       "heartbeat": null,
+       "critical_path": [],
+       "cars": [
+        {
+         "car": 9123,
+         "place": 1,
+         "title": "Car 9123: a made-up change",
+         "depends": [],
+         "state": "merged",
+         "lane": null,
+         "pr": 9133,
+         "review": {
+          "rounds": 2,
+          "verdicts": [
+           {
+            "round": 1,
+            "reviewer": "sonnet",
+            "gate": "PASS",
+            "kept": 2,
+            "real": 1,
+            "false": 1,
+            "failed": null
+           },
+           {
+            "round": 2,
+            "reviewer": "sonnet",
+            "gate": "PASS",
+            "kept": 0,
+            "real": 0,
+            "false": 0,
+            "failed": null
+           }
+          ]
+         },
+         "tests": {
+          "verdict": "PASSED",
+          "at": "2026-11-17T09:00:00.000Z",
+          "total": 40,
+          "passed": 40
+         },
+         "events": [
+          {
+           "id": "k1",
+           "stage": "known_issue_filed",
+           "at": "2026-11-17T05:00:00.000Z",
+           "reviewer": "sonnet",
+           "head": null,
+           "detail": "train #9102 · SK1 · P3 · #9150"
+          }
+         ],
+         "moments": [],
+         "workflow": {
+          "stage": "status_done",
+          "at": "2026-11-17T06:00:00.000Z"
+         },
+         "size": {
+          "said": "about 40 code lines"
+         }
+        },
+        {
+         "car": 9124,
+         "place": 2,
+         "title": "Car 9124: a made-up change",
+         "depends": [
+          9123
+         ],
+         "state": "merged",
+         "lane": null,
+         "pr": 9134,
+         "review": {
+          "rounds": 1,
+          "verdicts": [
+           {
+            "round": 1,
+            "reviewer": "sonnet",
+            "gate": "PASS",
+            "kept": 0,
+            "real": 0,
+            "false": 0,
+            "failed": null
+           },
+           {
+            "round": 1,
+            "reviewer": "kimi_agentic",
+            "gate": "FAIL (exit 1)",
+            "kept": 0,
+            "real": 0,
+            "false": 0,
+            "failed": "quota"
+           }
+          ]
+         },
+         "tests": {
+          "verdict": "PASSED",
+          "at": "2026-11-17T09:00:00.000Z"
+         },
+         "events": [],
+         "moments": [],
+         "workflow": {
+          "stage": "status_done",
+          "at": "2026-11-17T07:00:00.000Z"
+         },
+         "size": {
+          "said": "large"
+         }
+        },
+        {
+         "car": 9125,
+         "place": 3,
+         "title": "Car 9125: a made-up change",
+         "depends": [
+          9124
+         ],
+         "state": "merged",
+         "lane": null,
+         "pr": 9135,
+         "review": {
+          "rounds": 1,
+          "verdicts": [
+           {
+            "round": 1,
+            "reviewer": "sonnet",
+            "gate": "PASS",
+            "kept": 1,
+            "real": 1,
+            "false": 0,
+            "failed": null
+           }
+          ]
+         },
+         "tests": {
+          "verdict": "FAILED",
+          "at": "2026-11-17T09:00:00.000Z",
+          "total": 40,
+          "passed": 38
+         },
+         "events": [],
+         "moments": [],
+         "workflow": {
+          "stage": "status_done",
+          "at": "2026-11-17T08:00:00.000Z"
+         },
+         "size": {
+          "said": "refused"
+         }
+        }
+       ],
+       "manual": {
+        "state": "open",
+        "read_at": "2026-11-17T08:00:00.000Z",
+        "open": [
+         {
+          "rule": "step",
+          "what": "9112:7.1 \"Device check: the install's first step again, on v0.9.2, on a clean machine with nothing cached from before…\"",
+          "step_id": "9112:7.1",
+          "kind": "device",
+          "blocks": null
+         },
+         {
+          "rule": "step",
+          "what": "9102:m1 \"pay the rehearsal's cloud bill\"",
+          "step_id": "9102:m1",
+          "kind": "money",
+          "blocks": "the next train"
+         }
+        ],
+        "done": [
+         {
+          "rule": "step",
+          "what": "9112:7.2 \"remove the scratch repositories\"",
+          "step_id": "9112:7.2",
+          "kind": "other",
+          "blocks": null
+         }
+        ],
+        "unread": []
+       },
+       "closeout": {
+        "state": "filed",
+        "issue": 9112,
+        "steps": {
+         "0": "done",
+         "1": "done",
+         "2": "done",
+         "3": "skipped",
+         "4": "skipped",
+         "5": "skipped",
+         "6": "done",
+         "7": "open",
+         "8": "open",
+         "0b": "done",
+         "0c": "done",
+         "1b": "skipped",
+         "1c": "skipped",
+         "2b": "done",
+         "2c": "done"
+        },
+        "boxes": {
+         "count": 15,
+         "open": [
+          "7",
+          "8"
+         ]
+        },
+        "holds": [
+         "7.1 \"Device check: the install's first step again…\" open",
+         "9102:m1 \"pay the rehearsal's cloud bill\" is of kind money, outside the allowed kinds",
+         "step 8 open"
+        ]
+       },
+       "roles": {
+        "conductor": {
+         "model": "model-a"
+        },
+        "developers": {
+         "model": "model-b",
+         "effort": "high"
+        }
+       },
+       "progress": {
+        "stages": [
+         {
+          "name": "go",
+          "dots": "●"
+         },
+         {
+          "name": "cars",
+          "dots": "●●●",
+          "count": "3/3"
+         },
+         {
+          "name": "checks",
+          "dots": "●●●"
+         },
+         {
+          "name": "review",
+          "dots": "●"
+         },
+         {
+          "name": "triage",
+          "dots": "●"
+         },
+         {
+          "name": "release",
+          "dots": "●●"
+         },
+         {
+          "name": "stats",
+          "dots": "●"
+         },
+         {
+          "name": "retro",
+          "dots": "○"
+         },
+         {
+          "name": "arrived",
+          "dots": "●"
+         },
+         {
+          "name": "manual",
+          "dots": "◐",
+          "icons": [
+           "🔧"
+          ]
+         }
+        ],
+        "done": 13.5,
+        "of": 15,
+        "pct": 90,
+        "current": "manual"
+       }
+      },
+      {
+       "train": 9101,
+       "state": "arrived",
+       "version": "0.9.1",
+       "kind": "standard",
+       "short_name": "Early Bird Line",
+       "go": "xx",
+       "lanes": [],
+       "heartbeat": null,
+       "critical_path": [],
+       "cars": [
+        {
+         "car": 9121,
+         "place": 1,
+         "title": "Car 9121: a made-up change",
+         "depends": [],
+         "state": "merged",
+         "lane": null,
+         "pr": 9131,
+         "review": {
+          "rounds": 1,
+          "verdicts": [
+           {
+            "round": 1,
+            "reviewer": "sonnet",
+            "gate": "PASS",
+            "kept": 1,
+            "real": 1,
+            "false": 0,
+            "failed": null
+           }
+          ]
+         },
+         "tests": {
+          "verdict": "PASSED",
+          "at": "2026-11-17T09:00:00.000Z"
+         },
+         "events": [],
+         "moments": [],
+         "workflow": {
+          "stage": "status_done",
+          "at": "2026-11-17T02:00:00.000Z"
+         },
+         "size": {
+          "said": null
+         }
+        },
+        {
+         "car": 9122,
+         "place": 2,
+         "title": "Car 9122: a made-up change",
+         "depends": [
+          9121
+         ],
+         "state": "merged",
+         "lane": null,
+         "pr": 9132,
+         "review": {
+          "rounds": 1,
+          "verdicts": [
+           {
+            "round": 1,
+            "reviewer": "sonnet",
+            "gate": "PASS",
+            "kept": 0,
+            "real": 0,
+            "false": 0,
+            "failed": null
+           }
+          ]
+         },
+         "tests": {
+          "verdict": "PASSED",
+          "at": "2026-11-17T09:00:00.000Z"
+         },
+         "events": [],
+         "moments": [],
+         "workflow": {
+          "stage": "status_done",
+          "at": "2026-11-17T03:00:00.000Z"
+         },
+         "size": {
+          "said": null
+         }
+        }
+       ],
+       "manual": null,
+       "closeout": {
+        "state": "filed",
+        "issue": 9111,
+        "steps": {
+         "0": "done",
+         "1": "done",
+         "2": "done",
+         "3": "done",
+         "4": "done",
+         "5": "done",
+         "6": "done",
+         "7": "done",
+         "8": "done",
+         "0b": "done",
+         "0c": "done",
+         "1b": "done",
+         "1c": "done",
+         "2b": "done",
+         "2c": "done"
+        },
+        "boxes": {
+         "count": 15,
+         "open": []
+        },
+        "holds": []
+       },
+       "roles": {
+        "conductor": {
+         "model": "model-a"
+        },
+        "developers": {
+         "model": "model-a",
+         "effort": "high"
+        }
+       },
+       "progress": {
+        "stages": [
+         {
+          "name": "go",
+          "dots": "●"
+         },
+         {
+          "name": "cars",
+          "dots": "●●",
+          "count": "2/2"
+         },
+         {
+          "name": "checks",
+          "dots": "●●●"
+         },
+         {
+          "name": "review",
+          "dots": "●●●"
+         },
+         {
+          "name": "triage",
+          "dots": "●"
+         },
+         {
+          "name": "release",
+          "dots": "●●"
+         },
+         {
+          "name": "stats",
+          "dots": "●"
+         },
+         {
+          "name": "retro",
+          "dots": "●"
+         },
+         {
+          "name": "arrived",
+          "dots": "●"
+         },
+         {
+          "name": "manual",
+          "dots": "●●●●",
+          "icons": [
+           "🐘",
+           "⚡",
+           "📧",
+           "🔧"
+          ]
+         }
+        ],
+        "done": 19,
+        "of": 19,
+        "pct": 100,
+        "current": null
+       }
+      }
+     ],
+     "costs": {
+      "trains": [],
+      "cars": [
+       { "train": 9102, "car": 9123, "usd": 2.1, "review_usd": 0.4, "test_usd": 0.5, "session_usd": 1.2, "human_hours": 3, "tokens": { "input": null, "cache_write": null, "cache_read": null, "output": null } },
+       { "train": 9102, "car": 9124, "usd": null, "review_usd": 0.3, "test_usd": 0.2, "session_usd": null, "human_hours": 2, "tokens": { "input": null, "cache_write": null, "cache_read": null, "output": null } },
+       { "train": 9102, "car": 9125, "usd": 3.15, "review_usd": 0.75, "test_usd": 0.4, "session_usd": 2, "human_hours": 4, "tokens": { "input": null, "cache_write": null, "cache_read": null, "output": null } },
+       { "train": 9101, "car": 9121, "usd": 1.5, "review_usd": 0.25, "test_usd": 0.25, "session_usd": 1, "human_hours": 2, "tokens": { "input": null, "cache_write": null, "cache_read": null, "output": null } },
+       { "train": 9101, "car": 9122, "usd": 1, "review_usd": 0.2, "test_usd": 0.3, "session_usd": 0.5, "human_hours": 1, "tokens": { "input": null, "cache_write": null, "cache_read": null, "output": null } }
+      ]
+     },
+     "waiting": [
+      {
+       "kind": "manual",
+       "train": 9102,
+       "car": null,
+       "what": "step: 9112:7.1 \"Device check: the install's first step again, on v0.9.2, on a clean machine with nothing cached from before…\"",
+       "since": "2026-11-17T08:00:00.000Z"
+      },
+      {
+       "kind": "money",
+       "train": 9102,
+       "car": null,
+       "what": "step: 9102:m1 \"pay the rehearsal's cloud bill\"",
+       "since": "2026-11-17T08:30:00.000Z"
+      }
+     ],
+     "sources": {
+      "journal": {
+       "ok": true,
+       "read_at": "2026-11-17T11:59:00.000Z",
+       "age_s": 30,
+       "error": null
+      },
+      "inputs": {
+       "ok": true,
+       "read_at": "2026-11-17T11:59:00.000Z",
+       "age_s": 200,
+       "error": null
+      },
+      "local": {
+       "ok": true,
+       "read_at": "2026-11-17T11:59:00.000Z",
+       "age_s": 1,
+       "error": null
+      }
+     },
+     "ledger": {
+      "state": "read",
+      "dev": {
+       "missing": []
+      },
+      "prod": {
+       "missing": []
+      }
+     },
+     "dispatch": [
+      {
+       "train": 9104,
+       "version": "0.9.4",
+       "previous": 9103,
+       "holds": [],
+       "unread": []
+      }
+     ],
+     "telemetry": {
+      "consent": "off"
+     },
+     "machine": {
+      "windows": {
+       "account": "default",
+       "read_at": "2026-11-17T11:58:00.000Z",
+       "five_hour": {
+        "left": 70.4,
+        "resets_at": "2026-11-17T15:00:00.000Z",
+        "none": false
+       },
+       "seven_day": {
+        "left": 40,
+        "resets_at": "2026-11-22T14:00:00.000Z",
+        "none": false
+       }
+      },
+      "windows_why": null,
+      "reserves": {
+       "five_hour": 15,
+       "weekly": 10,
+       "lanes": 1
+      },
+      "reserves_why": null,
+      "conductors": [
+       {
+        "train": 9103,
+        "active_at": "2026-11-17T11:57:00.000Z",
+        "attached": false,
+        "active_why": null,
+        "spend": null,
+        "spend_why": "no transcript of this train yet"
+       }
+      ]
+     }
+    }
+   },
+   "ms": 3
+  },
+  "waiting": {
+   "ok": true,
+   "data": {
+    "snapshot": {
+     "at": "2026-11-17T11:59:00.000Z",
+     "repo": "example-org/example-product",
+     "deployment": "example"
+    },
+    "waiting": [
+     {
+      "kind": "manual",
+      "train": 9102,
+      "car": null,
+      "what": "step: 9112:7.1 \"Device check: the install's first step again, on v0.9.2, on a clean machine with nothing cached from before…\"",
+      "since": "2026-11-17T08:00:00.000Z"
+     },
+     {
+      "kind": "money",
+      "train": 9102,
+      "car": null,
+      "what": "step: 9102:m1 \"pay the rehearsal's cloud bill\"",
+      "since": "2026-11-17T08:30:00.000Z"
+     }
+    ]
+   },
+   "ms": 3
+  },
+  "manual_tail": {
+   "ok": true,
+   "data": {
+    "snapshot": {
+     "at": "2026-11-17T11:59:00.000Z",
+     "repo": "example-org/example-product",
+     "deployment": "example"
+    },
+    "trains": []
+   },
+   "ms": 3
+  },
+  "depot": {
+   "ok": true,
+   "data": {
+    "trains": [
+     {
+      "train": 9101,
+      "state": "arrived",
+      "version": "0.9.1",
+      "short_name": "Early Bird Line",
+      "kind": "standard",
+      "depot": "done",
+      "manual": {
+       "state": "done",
+       "open": [],
+       "done": [],
+       "unread": []
+      },
+      "closeout": {
+       "state": "filed",
+       "issue": 9111,
+       "steps": {
+        "0": "done",
+        "1": "done",
+        "2": "done",
+        "3": "done",
+        "4": "done",
+        "5": "done",
+        "6": "done",
+        "7": "done",
+        "8": "done",
+        "0b": "done",
+        "0c": "done",
+        "1b": "done",
+        "1c": "done",
+        "2b": "done",
+        "2c": "done"
+       },
+       "boxes": {
+        "count": 15,
+        "open": []
+       },
+       "holds": []
+      },
+      "holds_next": []
+     },
+     {
+      "train": 9102,
+      "state": "arrived",
+      "version": "0.9.2",
+      "short_name": "Gauge Test Run",
+      "kind": "cart",
+      "depot": "open",
+      "manual": {
+       "state": "open",
+       "read_at": "2026-11-17T08:00:00.000Z",
+       "open": [
+        {
+         "rule": "step",
+         "what": "9112:7.1 \"Device check: the install's first step again, on v0.9.2, on a clean machine with nothing cached from before…\"",
+         "step_id": "9112:7.1",
+         "kind": "device",
+         "blocks": null
+        },
+        {
+         "rule": "step",
+         "what": "9102:m1 \"pay the rehearsal's cloud bill\"",
+         "step_id": "9102:m1",
+         "kind": "money",
+         "blocks": "the next train"
+        }
+       ],
+       "done": [
+        {
+         "rule": "step",
+         "what": "9112:7.2 \"remove the scratch repositories\"",
+         "step_id": "9112:7.2",
+         "kind": "other",
+         "blocks": null
+        }
+       ],
+       "unread": []
+      },
+      "closeout": {
+       "state": "filed",
+       "issue": 9112,
+       "steps": {
+        "0": "done",
+        "1": "done",
+        "2": "done",
+        "3": "skipped",
+        "4": "skipped",
+        "5": "skipped",
+        "6": "done",
+        "7": "open",
+        "8": "open",
+        "0b": "done",
+        "0c": "done",
+        "1b": "skipped",
+        "1c": "skipped",
+        "2b": "done",
+        "2c": "done"
+       },
+       "boxes": {
+        "count": 15,
+        "open": [
+         "7",
+         "8"
+        ]
+       },
+       "holds": [
+        "7.1 \"Device check: the install's first step again…\" open",
+        "9102:m1 \"pay the rehearsal's cloud bill\" is of kind money, outside the allowed kinds",
+        "step 8 open"
+       ]
+      },
+      "holds_next": []
+     }
+    ],
+    "on_the_way": [],
+    "dispatch": [],
+    "ledger": null
+   },
+   "ms": 3
+  },
+  "telemetry": {
+   "ok": true,
+   "data": {
+    "snapshot": {
+     "at": "2026-11-17T11:59:00.000Z",
+     "repo": "example-org/example-product",
+     "deployment": "example"
+    },
+    "telemetry": {
+     "consent": "off"
+    }
+   },
+   "ms": 3
+  },
+  "board": {
+   "ok": true,
+   "data": {
+    "trains": [
+     {
+      "train": 9104,
+      "state": "ready",
+      "label": null,
+      "label_why": "not opened yet",
+      "live": "snapshot",
+      "cars": [
+       {
+        "car": 9129,
+        "prs": [],
+        "state": "planned",
+        "values": {
+         "Status": "Todo",
+         "Rounds": null,
+         "Test runs": null,
+         "Passed (%)": null,
+         "Flaky runs": null,
+         "Findings real": null,
+         "Findings false": null,
+         "Dev Time (min)": null,
+         "Release Time (min)": null,
+         "PR to live (min)": null,
+         "Cost (USD)": null,
+         "To Pay (USD)": null,
+         "API price (USD)": null,
+         "Human equivalent (h)": null
+        },
+        "why": {
+         "Cost (USD)": "a car with no PR: the writer leaves it empty, never 0"
+        }
+       },
+       {
+        "car": 9130,
+        "prs": [],
+        "state": "planned",
+        "values": {
+         "Status": "Todo",
+         "Rounds": null,
+         "Test runs": null,
+         "Passed (%)": null,
+         "Flaky runs": null,
+         "Findings real": null,
+         "Findings false": null,
+         "Dev Time (min)": null,
+         "Release Time (min)": null,
+         "PR to live (min)": null,
+         "Cost (USD)": null,
+         "To Pay (USD)": null,
+         "API price (USD)": null,
+         "Human equivalent (h)": null
+        },
+        "why": {
+         "Cost (USD)": "a car with no PR: the writer leaves it empty, never 0"
+        }
+       }
+      ]
+     },
+     {
+      "train": 9103,
+      "state": "running",
+      "label": "0.9.3",
+      "label_why": null,
+      "live": "snapshot",
+      "cars": [
+       {
+        "car": 9126,
+        "prs": [
+         9136
+        ],
+        "state": "merged",
+        "values": {
+         "Status": "Done",
+         "Rounds": 1,
+         "Test runs": 2,
+         "Passed (%)": 100,
+         "Flaky runs": 0,
+         "Findings real": 1,
+         "Findings false": 0,
+         "Dev Time (min)": 30,
+         "Release Time (min)": 10,
+         "PR to live (min)": null,
+         "Cost (USD)": 2.5,
+         "To Pay (USD)": 2.5,
+         "API price (USD)": 4,
+         "Human equivalent (h)": 3
+        },
+        "why": {}
+       },
+       {
+        "car": 9127,
+        "prs": [
+         9137
+        ],
+        "state": "ready",
+        "values": {
+         "Status": "Ready",
+         "Rounds": 1,
+         "Test runs": 2,
+         "Passed (%)": 100,
+         "Flaky runs": 0,
+         "Findings real": 0,
+         "Findings false": 0,
+         "Dev Time (min)": 30,
+         "Release Time (min)": 10,
+         "PR to live (min)": null,
+         "Cost (USD)": 2.5,
+         "To Pay (USD)": 2.5,
+         "API price (USD)": 4,
+         "Human equivalent (h)": 3
+        },
+        "why": {
+         "Release Time (min)": "not merged yet",
+         "Cost (USD)": "not priced yet"
+        }
+       },
+       {
+        "car": 9128,
+        "prs": [],
+        "state": "planned",
+        "values": {
+         "Status": "Todo",
+         "Rounds": null,
+         "Test runs": null,
+         "Passed (%)": null,
+         "Flaky runs": null,
+         "Findings real": null,
+         "Findings false": null,
+         "Dev Time (min)": null,
+         "Release Time (min)": null,
+         "PR to live (min)": null,
+         "Cost (USD)": null,
+         "To Pay (USD)": null,
+         "API price (USD)": null,
+         "Human equivalent (h)": null
+        },
+        "why": {
+         "Cost (USD)": "a car with no PR: the writer leaves it empty, never 0"
+        }
+       }
+      ]
+     },
+     {
+      "train": 9102,
+      "state": "arrived",
+      "label": "0.9.2",
+      "label_why": null,
+      "live": "snapshot",
+      "cars": [
+       {
+        "car": 9123,
+        "prs": [
+         9133
+        ],
+        "state": "merged",
+        "values": {
+         "Status": "Done",
+         "Rounds": 2,
+         "Test runs": 3,
+         "Passed (%)": 67,
+         "Flaky runs": 0,
+         "Findings real": 1,
+         "Findings false": 1,
+         "Dev Time (min)": 30,
+         "Release Time (min)": 10,
+         "PR to live (min)": null,
+         "Cost (USD)": 2.5,
+         "To Pay (USD)": 2.5,
+         "API price (USD)": 4,
+         "Human equivalent (h)": 3
+        },
+        "why": {}
+       },
+       {
+        "car": 9124,
+        "prs": [
+         9134
+        ],
+        "state": "merged",
+        "values": {
+         "Status": "Done",
+         "Rounds": 1,
+         "Test runs": 2,
+         "Passed (%)": 100,
+         "Flaky runs": 0,
+         "Findings real": 0,
+         "Findings false": 0,
+         "Dev Time (min)": 50,
+         "Release Time (min)": 10,
+         "PR to live (min)": null,
+         "Cost (USD)": 2.5,
+         "To Pay (USD)": 2.5,
+         "API price (USD)": 4,
+         "Human equivalent (h)": 3
+        },
+        "why": {}
+       },
+       {
+        "car": 9125,
+        "prs": [
+         9135
+        ],
+        "state": "merged",
+        "values": {
+         "Status": "Done",
+         "Rounds": 1,
+         "Test runs": 4,
+         "Passed (%)": 50,
+         "Flaky runs": 0,
+         "Findings real": 1,
+         "Findings false": 0,
+         "Dev Time (min)": 30,
+         "Release Time (min)": 10,
+         "PR to live (min)": null,
+         "Cost (USD)": 2.5,
+         "To Pay (USD)": 2.5,
+         "API price (USD)": 4,
+         "Human equivalent (h)": 3
+        },
+        "why": {
+         "Cost (USD)": "its session was not read"
+        }
+       }
+      ]
+     },
+     {
+      "train": 9101,
+      "state": "arrived",
+      "label": "0.9.1",
+      "label_why": null,
+      "live": "snapshot",
+      "cars": [
+       {
+        "car": 9121,
+        "prs": [
+         9131
+        ],
+        "state": "merged",
+        "values": {
+         "Status": "Done",
+         "Rounds": 1,
+         "Test runs": 2,
+         "Passed (%)": 100,
+         "Flaky runs": 0,
+         "Findings real": 1,
+         "Findings false": 0,
+         "Dev Time (min)": 30,
+         "Release Time (min)": 10,
+         "PR to live (min)": null,
+         "Cost (USD)": 2.5,
+         "To Pay (USD)": 2.5,
+         "API price (USD)": 4,
+         "Human equivalent (h)": 3
+        },
+        "why": {}
+       },
+       {
+        "car": 9122,
+        "prs": [
+         9132
+        ],
+        "state": "merged",
+        "values": {
+         "Status": "Done",
+         "Rounds": 1,
+         "Test runs": 2,
+         "Passed (%)": 100,
+         "Flaky runs": 0,
+         "Findings real": 0,
+         "Findings false": 0,
+         "Dev Time (min)": 20,
+         "Release Time (min)": 10,
+         "PR to live (min)": null,
+         "Cost (USD)": 2.5,
+         "To Pay (USD)": 2.5,
+         "API price (USD)": 4,
+         "Human equivalent (h)": 3
+        },
+        "why": {}
+       }
+      ]
+     }
+    ]
+   },
+   "ms": 3
+  },
+  "railgun": {
+   "ok": true,
+   "data": {
+    "trains": [
+     {
+      "train_issue": 9103,
+      "cars": 3,
+      "hours": 3,
+      "lines": 240,
+      "speed": 80,
+      "peak_cars": 2
+     },
+     {
+      "train_issue": 9102,
+      "cars": 3,
+      "hours": 6,
+      "lines": 900,
+      "speed": 150,
+      "peak_cars": 2
+     },
+     {
+      "train_issue": 9101,
+      "cars": 3,
+      "hours": 4,
+      "lines": 300,
+      "speed": 75,
+      "peak_cars": 2
+     }
+    ],
+    "cars": [],
+    "weeks": [
+     {
+      "week": "2026-11-16",
+      "merges": 9,
+      "code_add": 1200,
+      "tests_add": 400,
+      "docs_add": 80,
+      "tests_share": 0.25
+     }
+    ]
+   },
+   "ms": 3
+  },
+  "review_yield": {
+   "ok": true,
+   "data": {
+    "reviewers": [
+     {
+      "train_issue": 9104,
+      "reviewer": "codex grill",
+      "model": "model-g",
+      "cars": 1,
+      "reviews": 1,
+      "failed_runs": 0,
+      "verified_real": 0,
+      "verified_false": 0,
+      "verdicts_unknown": 0,
+      "precision": null,
+      "cost_usd": 1,
+      "cost_unknown": 0,
+      "cost_failed": 0,
+      "cost_per_real": null
+     },
+     {
+      "train_issue": 9103,
+      "reviewer": "sonnet",
+      "model": "model-s",
+      "cars": 2,
+      "reviews": 2,
+      "failed_runs": 0,
+      "verified_real": 1,
+      "verified_false": 0,
+      "verdicts_unknown": 0,
+      "precision": 1,
+      "cost_usd": 0.6,
+      "cost_unknown": 0,
+      "cost_failed": 0,
+      "cost_per_real": 0.6
+     },
+     {
+      "train_issue": 9102,
+      "reviewer": "claude close-out",
+      "model": "model-c",
+      "cars": 3,
+      "reviews": 3,
+      "failed_runs": 0,
+      "verified_real": 2,
+      "verified_false": 0,
+      "verdicts_unknown": 0,
+      "precision": 1,
+      "cost_usd": 9,
+      "cost_unknown": 0,
+      "cost_failed": 0,
+      "cost_per_real": 4.5
+     },
+     {
+      "train_issue": 9102,
+      "reviewer": "codex close-out",
+      "model": "model-x",
+      "cars": 3,
+      "reviews": 3,
+      "failed_runs": 0,
+      "verified_real": 1,
+      "verified_false": 1,
+      "verdicts_unknown": 0,
+      "precision": 0.5,
+      "cost_usd": 4,
+      "cost_unknown": 0,
+      "cost_failed": 0,
+      "cost_per_real": 4
+     },
+     {
+      "train_issue": 9102,
+      "reviewer": "sonnet",
+      "model": "model-s",
+      "cars": 4,
+      "reviews": 4,
+      "failed_runs": 0,
+      "verified_real": 2,
+      "verified_false": 1,
+      "verdicts_unknown": 0,
+      "precision": 0.6666666666666666,
+      "cost_usd": 1.2,
+      "cost_unknown": 0,
+      "cost_failed": 0,
+      "cost_per_real": 0.6
+     },
+     {
+      "train_issue": 9102,
+      "reviewer": "kimi_agentic",
+      "model": "model-k",
+      "cars": 1,
+      "reviews": 1,
+      "failed_runs": 1,
+      "verified_real": 0,
+      "verified_false": 0,
+      "verdicts_unknown": 0,
+      "precision": null,
+      "cost_usd": 0,
+      "cost_unknown": 0,
+      "cost_failed": 0,
+      "cost_per_real": null
+     },
+     {
+      "train_issue": 9102,
+      "reviewer": "codex grill",
+      "model": "model-g",
+      "cars": 2,
+      "reviews": 2,
+      "failed_runs": 0,
+      "verified_real": 0,
+      "verified_false": 0,
+      "verdicts_unknown": 0,
+      "precision": null,
+      "cost_usd": 1,
+      "cost_unknown": 0,
+      "cost_failed": 0,
+      "cost_per_real": null
+     },
+     {
+      "train_issue": 9101,
+      "reviewer": "claude close-out",
+      "model": "model-c",
+      "cars": 2,
+      "reviews": 2,
+      "failed_runs": 0,
+      "verified_real": 1,
+      "verified_false": 0,
+      "verdicts_unknown": 0,
+      "precision": 1,
+      "cost_usd": 6,
+      "cost_unknown": 0,
+      "cost_failed": 0,
+      "cost_per_real": 6
+     },
+     {
+      "train_issue": 9101,
+      "reviewer": "sonnet",
+      "model": "model-s",
+      "cars": 2,
+      "reviews": 2,
+      "failed_runs": 0,
+      "verified_real": 1,
+      "verified_false": 0,
+      "verdicts_unknown": 0,
+      "precision": 1,
+      "cost_usd": 0.5,
+      "cost_unknown": 0,
+      "cost_failed": 0,
+      "cost_per_real": 0.5
+     }
+    ]
+   },
+   "ms": 3
+  },
+  "ride_check": {
+   "9101": {
+    "ok": true,
+    "data": {
+     "train": 9101,
+     "verdict": "failed",
+     "rungs": [
+      {
+       "mark": "✅",
+       "rung": "states",
+       "text": "draft → ready → running → arrived"
+      },
+      {
+       "mark": "❌",
+       "rung": "release",
+       "text": "no heading for 0.9.1 in the changelog"
+      }
+     ]
+    },
+    "ms": 3
+   },
+   "9102": {
+    "ok": true,
+    "data": {
+     "train": 9102,
+     "verdict": "arrived",
+     "rungs": [
+      {
+       "mark": "✅",
+       "rung": "states",
+       "text": "draft → ready → running → arrived"
+      },
+      {
+       "mark": "✅",
+       "rung": "cars",
+       "text": "#9123: PR #9133 merged"
+      },
+      {
+       "mark": "⚪",
+       "rung": "telemetry",
+       "text": "off by choice: RT_TELEMETRY is off, so nothing is sent and nothing is checked"
+      }
+     ]
+    },
+    "ms": 3
+   },
+   "9103": {
+    "ok": true,
+    "data": {
+     "train": 9103,
+     "verdict": "waiting",
+     "rungs": [
+      {
+       "mark": "✅",
+       "rung": "states",
+       "text": "draft → ready → running"
+      },
+      {
+       "mark": "⏳",
+       "rung": "cars",
+       "text": "#9128: no PR yet"
+      }
+     ]
+    },
+    "ms": 3
+   }
+  },
+  "costs_by_train": {
+   "9101": {
+    "ok": true,
+    "data": {
+     "cars": [
+      {
+       "car": 9121,
+       "review_cost_usd": 0.4,
+       "test_cost_usd": 1.5,
+       "session_cost_usd": 3,
+       "api_price_usd": 5
+      },
+      {
+       "car": 9122,
+       "review_cost_usd": 0.5,
+       "test_cost_usd": 1.5,
+       "session_cost_usd": 3,
+       "api_price_usd": 5
+      }
+     ]
+    },
+    "ms": 3
+   },
+   "9102": {
+    "ok": true,
+    "data": {
+     "cars": [
+      {
+       "car": 9123,
+       "review_cost_usd": 0.4,
+       "test_cost_usd": 1.5,
+       "session_cost_usd": 3,
+       "api_price_usd": 5
+      },
+      {
+       "car": 9124,
+       "review_cost_usd": 0.5,
+       "test_cost_usd": 1.5,
+       "session_cost_usd": 3,
+       "api_price_usd": 5
+      },
+      {
+       "car": 9125,
+       "review_cost_usd": 0.6000000000000001,
+       "test_cost_usd": 1.5,
+       "session_cost_usd": 3,
+       "api_price_usd": 5
+      }
+     ]
+    },
+    "ms": 3
+   }
+  },
+  "train_quality": {
+   "9103": {
+    "review_yield": {
+     "ok": true,
+     "data": {
+      "reviewers": [
+       {
+        "train_issue": 9103,
+        "reviewer": "sonnet",
+        "model": "model-s",
+        "cars": 2,
+        "reviews": 2,
+        "failed_runs": 0,
+        "verified_real": 1,
+        "verified_false": 0,
+        "verdicts_unknown": 0,
+        "precision": 1,
+        "cost_usd": 0.6,
+        "cost_unknown": 0,
+        "cost_failed": 0,
+        "cost_per_real": 0.6
+       }
+      ]
+     },
+     "ms": 3
+    },
+    "railgun": {
+     "ok": true,
+     "data": {
+      "cars": [
+       {
+        "car_issue": 9126,
+        "go_to_pr_min": 20,
+        "go_to_ready_min": 45,
+        "go_to_merged_min": 60,
+        "code_add": 50,
+        "tests_add": 30,
+        "rg_net": 120,
+        "effort": "high",
+        "go_at": "2026-11-17T09:00:00.000Z",
+        "merged_at": "2026-11-17T10:00:00.000Z"
+       }
+      ]
+     },
+     "ms": 3
+    },
+    "cost_per_car": {
+     "ok": true,
+     "data": {
+      "cars": [
+       {
+        "car": 9126,
+        "review_cost_usd": 0.4,
+        "test_cost_usd": 1.5,
+        "session_cost_usd": 3,
+        "api_price_usd": 5
+       },
+       {
+        "car": 9127,
+        "review_cost_usd": 0.5,
+        "test_cost_usd": 1.5,
+        "session_cost_usd": 3,
+        "api_price_usd": 5
+       }
+      ]
+     },
+     "ms": 3
+    },
+    "read_at": "2026-11-17T11:56:00.000Z"
+   }
+  },
+  "rail_by_train": {
+   "9101": {
+    "ok": true,
+    "data": {
+     "cars": [
+      {
+       "car_issue": 9121,
+       "code_add": 100,
+       "tests_add": 40,
+       "go_at": "2026-11-17T01:00:00.000Z",
+       "merged_at": "2026-11-17T02:00:00.000Z"
+      },
+      {
+       "car_issue": 9122,
+       "code_add": 120,
+       "tests_add": 40,
+       "go_at": "2026-11-17T01:30:00.000Z",
+       "merged_at": "2026-11-17T03:00:00.000Z"
+      }
+     ]
+    },
+    "ms": 3
+   }
+  },
+  "yield_by_train": {
+   "9102": {
+    "ok": true,
+    "data": {
+     "reviewers": [
+      {
+       "train_issue": 9102,
+       "reviewer": "claude close-out",
+       "model": "model-c",
+       "cars": 3,
+       "reviews": 3,
+       "failed_runs": 0,
+       "verified_real": 2,
+       "verified_false": 0,
+       "verdicts_unknown": 0,
+       "precision": 1,
+       "cost_usd": 9,
+       "cost_unknown": 0,
+       "cost_failed": 0,
+       "cost_per_real": 4.5
+      },
+      {
+       "train_issue": 9102,
+       "reviewer": "codex close-out",
+       "model": "model-x",
+       "cars": 3,
+       "reviews": 3,
+       "failed_runs": 0,
+       "verified_real": 1,
+       "verified_false": 1,
+       "verdicts_unknown": 0,
+       "precision": 0.5,
+       "cost_usd": 4,
+       "cost_unknown": 0,
+       "cost_failed": 0,
+       "cost_per_real": 4
+      },
+      {
+       "train_issue": 9102,
+       "reviewer": "sonnet",
+       "model": "model-s",
+       "cars": 4,
+       "reviews": 4,
+       "failed_runs": 0,
+       "verified_real": 2,
+       "verified_false": 1,
+       "verdicts_unknown": 0,
+       "precision": 0.6666666666666666,
+       "cost_usd": 1.2,
+       "cost_unknown": 0,
+       "cost_failed": 0,
+       "cost_per_real": 0.6
+      },
+      {
+       "train_issue": 9102,
+       "reviewer": "kimi_agentic",
+       "model": "model-k",
+       "cars": 1,
+       "reviews": 1,
+       "failed_runs": 1,
+       "verified_real": 0,
+       "verified_false": 0,
+       "verdicts_unknown": 0,
+       "precision": null,
+       "cost_usd": 0,
+       "cost_unknown": 0,
+       "cost_failed": 0,
+       "cost_per_real": null
+      },
+      {
+       "train_issue": 9102,
+       "reviewer": "codex grill",
+       "model": "model-g",
+       "cars": 2,
+       "reviews": 2,
+       "failed_runs": 0,
+       "verified_real": 0,
+       "verified_false": 0,
+       "verdicts_unknown": 0,
+       "precision": null,
+       "cost_usd": 1,
+       "cost_unknown": 0,
+       "cost_failed": 0,
+       "cost_per_real": null
+      }
+     ]
+    },
+    "ms": 3
+   }
+  },
+  "health": {
+   "ok": true,
+   "ms": 900,
+   "data": {
+    "train": null,
+    "findings": [
+     {
+      "id": "nightly_coverage:2026-11-17",
+      "signal": "nightly_coverage",
+      "severity": "amber",
+      "what": "the nightly coverage build has not run for 30 h",
+      "since": "2026-11-16T06:00:00.000Z",
+      "link": "https://github.com/example-org/example-product/actions",
+      "source": "v_coverage_nightly"
+     },
+     {
+      "id": "ride_check:890:arrived",
+      "signal": "ride_check",
+      "severity": "info",
+      "what": "train #890 arrived, not closed: ⏳ close-out: #895 still open",
+      "since": "2026-11-16T10:00:00.000Z",
+      "link": "https://github.com/example-org/example-product/issues/890",
+      "source": "ride_check"
+     }
+    ],
+    "checked": [
+     {
+      "signal": "deployment_health",
+      "ok": true,
+      "why": "the health check passed after v0.9.2"
+     },
+     {
+      "signal": "nightly_coverage",
+      "ok": false,
+      "why": "the nightly coverage build has not run for 30 h"
+     },
+     {
+      "signal": "probe_down",
+      "ok": null,
+      "why": "no probe target is set"
+     }
+    ]
+   }
+  },
+  "notifications": {
+   "ok": true,
+   "ms": 400,
+   "data": {
+    "train": null,
+    "since": null,
+    "notifications": [
+     {
+      "notification_id": "health-told:nightly_coverage:2026-11-17",
+      "recorded_at": "2026-11-17T11:40:00.000Z",
+      "source": "health-told",
+      "kind": "health",
+      "severity": "warn",
+      "train_issue": null,
+      "car_issue": null,
+      "text": "🟠 health: the nightly coverage build has not run for 30 h",
+      "link": "https://github.com/example-org/example-product/actions",
+      "finding_id": "nightly_coverage:2026-11-17",
+      "pushed": true,
+      "push_error": null
+     },
+     {
+      "notification_id": "dispatch:report:9103:a",
+      "recorded_at": "2026-11-17T10:00:00.000Z",
+      "source": "dispatch",
+      "kind": "report",
+      "severity": "info",
+      "train_issue": 9103,
+      "car_issue": null,
+      "text": "The train started its first car",
+      "link": null,
+      "finding_id": null,
+      "pushed": null,
+      "push_error": null
+     }
+    ]
+   }
+  },
+  "scorecard": {
+   "ok": true,
+   "data": {
+    "trains": [
+     {
+      "train_issue": 9104,
+      "release_version": null,
+      "released": false,
+      "cars": 6,
+      "merged": 2,
+      "coverage_state": "not measured",
+      "tsc_errors": 0,
+      "eslint_findings": 2498,
+      "eslint_findings_worse": false,
+      "sonarjs_findings": 377,
+      "semgrep_findings": 13,
+      "duplication_pct": 0.2,
+      "duplication_pct_worse": false,
+      "cognitive_max": 41,
+      "crap_over_30": 6,
+      "unused_exports": 31,
+      "cycle_imports": 2,
+      "files_over_800_lines": 3,
+      "osv_high": 0,
+      "osv_critical": 0,
+      "sonnet_precision": 0.76,
+      "codex_closeout_precision": null,
+      "median_release_time_min_worse": false,
+      "rounds_per_car_worse": false
+     },
+     {
+      "train_issue": 9103,
+      "release_version": "0.7.34",
+      "released": true,
+      "cars": 5,
+      "merged": 5,
+      "coverage_state": "not measured",
+      "tsc_errors": 0,
+      "eslint_findings": 2510,
+      "eslint_findings_worse": false,
+      "sonarjs_findings": 380,
+      "semgrep_findings": 12,
+      "duplication_pct": 0.21,
+      "duplication_pct_worse": false,
+      "cognitive_max": 42,
+      "crap_over_30": 6,
+      "unused_exports": 30,
+      "cycle_imports": 2,
+      "files_over_800_lines": 3,
+      "osv_high": 0,
+      "osv_critical": 0,
+      "sonnet_precision": 0.74,
+      "codex_closeout_precision": null,
+      "median_release_time_min_worse": true,
+      "rounds_per_car_worse": false
+     },
+     {
+      "train_issue": 9102,
+      "release_version": "0.7.33",
+      "released": true,
+      "cars": 4,
+      "merged": 4,
+      "coverage_state": "not measured",
+      "tsc_errors": 0,
+      "eslint_findings": 2522,
+      "eslint_findings_worse": false,
+      "sonarjs_findings": 383,
+      "semgrep_findings": 13,
+      "duplication_pct": 0.22,
+      "duplication_pct_worse": false,
+      "cognitive_max": 43,
+      "crap_over_30": 6,
+      "unused_exports": 34,
+      "cycle_imports": 2,
+      "files_over_800_lines": 3,
+      "osv_high": 1,
+      "osv_critical": 0,
+      "sonnet_precision": 0.72,
+      "codex_closeout_precision": 0.725,
+      "median_release_time_min_worse": false,
+      "rounds_per_car_worse": false
+     },
+     {
+      "train_issue": 9101,
+      "release_version": "0.7.32",
+      "released": true,
+      "cars": 6,
+      "merged": 6,
+      "coverage_state": "not measured",
+      "tsc_errors": 0,
+      "eslint_findings": 2531,
+      "eslint_findings_worse": false,
+      "sonarjs_findings": 386,
+      "semgrep_findings": 12,
+      "duplication_pct": 0.23,
+      "duplication_pct_worse": false,
+      "cognitive_max": 44,
+      "crap_over_30": 7,
+      "unused_exports": 33,
+      "cycle_imports": 2,
+      "files_over_800_lines": 3,
+      "osv_high": 0,
+      "osv_critical": 0,
+      "sonnet_precision": 0.7,
+      "codex_closeout_precision": null,
+      "median_release_time_min_worse": false,
+      "rounds_per_car_worse": false
+     },
+     {
+      "train_issue": 9100,
+      "release_version": "0.7.31",
+      "released": true,
+      "cars": 5,
+      "merged": 5,
+      "coverage_state": "not measured",
+      "tsc_errors": 0,
+      "eslint_findings": 2540,
+      "eslint_findings_worse": false,
+      "sonarjs_findings": 389,
+      "semgrep_findings": 13,
+      "duplication_pct": 0.23,
+      "duplication_pct_worse": false,
+      "cognitive_max": 41,
+      "crap_over_30": 7,
+      "unused_exports": 32,
+      "cycle_imports": 2,
+      "files_over_800_lines": 3,
+      "osv_high": 0,
+      "osv_critical": 0,
+      "sonnet_precision": 0.76,
+      "codex_closeout_precision": null,
+      "median_release_time_min_worse": false,
+      "rounds_per_car_worse": false
+     },
+     {
+      "train_issue": 9099,
+      "release_version": "0.7.30",
+      "released": true,
+      "cars": 4,
+      "merged": 4,
+      "coverage_state": "not measured",
+      "tsc_errors": 0,
+      "eslint_findings": 7964,
+      "eslint_findings_worse": false,
+      "sonarjs_findings": 392,
+      "semgrep_findings": 12,
+      "duplication_pct": 0.23,
+      "duplication_pct_worse": false,
+      "cognitive_max": 42,
+      "crap_over_30": 7,
+      "unused_exports": 31,
+      "cycle_imports": 2,
+      "files_over_800_lines": 3,
+      "osv_high": 0,
+      "osv_critical": 0,
+      "sonnet_precision": 0.74,
+      "codex_closeout_precision": 0.65,
+      "median_release_time_min_worse": false,
+      "rounds_per_car_worse": true
+     },
+     {
+      "train_issue": 9098,
+      "release_version": "0.7.29",
+      "released": true,
+      "cars": 6,
+      "merged": 6,
+      "coverage_state": "not measured",
+      "tsc_errors": 0,
+      "eslint_findings": 7978,
+      "eslint_findings_worse": false,
+      "sonarjs_findings": 395,
+      "semgrep_findings": 13,
+      "duplication_pct": 0.24,
+      "duplication_pct_worse": false,
+      "cognitive_max": 43,
+      "crap_over_30": 8,
+      "unused_exports": 30,
+      "cycle_imports": 2,
+      "files_over_800_lines": 3,
+      "osv_high": 0,
+      "osv_critical": 0,
+      "sonnet_precision": 0.72,
+      "codex_closeout_precision": null,
+      "median_release_time_min_worse": false,
+      "rounds_per_car_worse": false
+     },
+     {
+      "train_issue": 9097,
+      "release_version": "0.7.28",
+      "released": true,
+      "cars": 5,
+      "merged": 5,
+      "coverage_state": "not measured",
+      "tsc_errors": 0,
+      "eslint_findings": 7990,
+      "eslint_findings_worse": false,
+      "sonarjs_findings": 398,
+      "semgrep_findings": 12,
+      "duplication_pct": 0.25,
+      "duplication_pct_worse": false,
+      "cognitive_max": 44,
+      "crap_over_30": 8,
+      "unused_exports": 34,
+      "cycle_imports": 2,
+      "files_over_800_lines": 3,
+      "osv_high": 0,
+      "osv_critical": 0,
+      "sonnet_precision": 0.7,
+      "codex_closeout_precision": null,
+      "median_release_time_min_worse": false,
+      "rounds_per_car_worse": false
+     },
+     {
+      "train_issue": 9096,
+      "release_version": "0.7.27",
+      "released": true,
+      "cars": 4,
+      "merged": 4,
+      "coverage_state": "not measured",
+      "tsc_errors": 0,
+      "eslint_findings": 8030,
+      "eslint_findings_worse": false,
+      "sonarjs_findings": 401,
+      "semgrep_findings": null,
+      "duplication_pct": 0.25,
+      "duplication_pct_worse": false,
+      "cognitive_max": 41,
+      "crap_over_30": 8,
+      "unused_exports": 33,
+      "cycle_imports": 2,
+      "files_over_800_lines": 3,
+      "osv_high": 0,
+      "osv_critical": 0,
+      "sonnet_precision": 0.76,
+      "codex_closeout_precision": 0.575,
+      "median_release_time_min_worse": false,
+      "rounds_per_car_worse": false
+     },
+     {
+      "train_issue": 9095,
+      "release_version": "0.7.26",
+      "released": true,
+      "cars": 6,
+      "merged": 6,
+      "coverage_state": "not measured",
+      "tsc_errors": 0,
+      "eslint_findings": 8090,
+      "eslint_findings_worse": false,
+      "sonarjs_findings": 404,
+      "semgrep_findings": null,
+      "duplication_pct": 0.26,
+      "duplication_pct_worse": false,
+      "cognitive_max": 42,
+      "crap_over_30": 9,
+      "unused_exports": 32,
+      "cycle_imports": 2,
+      "files_over_800_lines": 3,
+      "osv_high": 0,
+      "osv_critical": null,
+      "sonnet_precision": 0.74,
+      "codex_closeout_precision": null,
+      "median_release_time_min_worse": false,
+      "rounds_per_car_worse": false
+     },
+     {
+      "train_issue": 9094,
+      "release_version": "0.7.25",
+      "released": true,
+      "cars": 5,
+      "merged": 5,
+      "coverage_state": "not measured",
+      "tsc_errors": 0,
+      "eslint_findings": 8102,
+      "eslint_findings_worse": false,
+      "sonarjs_findings": 407,
+      "semgrep_findings": null,
+      "duplication_pct": 0.26,
+      "duplication_pct_worse": false,
+      "cognitive_max": 43,
+      "crap_over_30": 9,
+      "unused_exports": 31,
+      "cycle_imports": 2,
+      "files_over_800_lines": 3,
+      "osv_high": 0,
+      "osv_critical": null,
+      "sonnet_precision": 0.72,
+      "codex_closeout_precision": null,
+      "median_release_time_min_worse": false,
+      "rounds_per_car_worse": false
+     },
+     {
+      "train_issue": 9093,
+      "release_version": "0.7.24",
+      "released": true,
+      "cars": 4,
+      "merged": 4,
+      "coverage_state": "not measured",
+      "tsc_errors": 0,
+      "eslint_findings": 8120,
+      "eslint_findings_worse": false,
+      "sonarjs_findings": 410,
+      "semgrep_findings": null,
+      "duplication_pct": 0.27,
+      "duplication_pct_worse": false,
+      "cognitive_max": 44,
+      "crap_over_30": 9,
+      "unused_exports": 30,
+      "cycle_imports": 2,
+      "files_over_800_lines": 3,
+      "osv_high": 0,
+      "osv_critical": null,
+      "sonnet_precision": 0.7,
+      "codex_closeout_precision": 0.5,
+      "median_release_time_min_worse": false,
+      "rounds_per_car_worse": false
+     }
+    ]
+   },
+   "ms": 4
+  },
+  "static_analysers": {
+   "ok": true,
+   "data": {
+    "branch": "main",
+    "run_id": "build-7f3a",
+    "findings": [
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "eslint",
+      "kind": "tool",
+      "rule": "(tool)",
+      "status": "ok",
+      "mode": "enforce",
+      "count": 7611,
+      "reason": null
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "eslint",
+      "kind": "rule",
+      "rule": "sonarjs/cognitive-complexity",
+      "status": "ok",
+      "mode": "enforce",
+      "count": 4370,
+      "baseline": 4400,
+      "held": true
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "eslint",
+      "kind": "rule",
+      "rule": "complexity",
+      "status": "ok",
+      "mode": "enforce",
+      "count": 2956,
+      "baseline": 2956,
+      "held": true
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "eslint",
+      "kind": "rule",
+      "rule": "max-depth",
+      "status": "ok",
+      "mode": "enforce",
+      "count": 285,
+      "baseline": 285,
+      "held": true
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "eslint",
+      "kind": "rule",
+      "rule": "no-unused-vars",
+      "status": "ok",
+      "mode": "enforce",
+      "count": 0,
+      "baseline": 0,
+      "held": true
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "eslint",
+      "kind": "rule",
+      "rule": "max-params",
+      "status": "ok",
+      "mode": "enforce",
+      "count": 0,
+      "baseline": 3,
+      "held": true
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "jscpd",
+      "kind": "tool",
+      "rule": "(tool)",
+      "status": "ok",
+      "mode": "report",
+      "count": 2419,
+      "reason": null
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "jscpd",
+      "kind": "rule",
+      "rule": "duplicated-tokens",
+      "status": "ok",
+      "mode": "report",
+      "count": 2181,
+      "baseline": null,
+      "held": false
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "jscpd",
+      "kind": "rule",
+      "rule": "duplicated-lines",
+      "status": "ok",
+      "mode": "report",
+      "count": 212,
+      "baseline": null,
+      "held": false
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "jscpd",
+      "kind": "rule",
+      "rule": "clones",
+      "status": "ok",
+      "mode": "report",
+      "count": 26,
+      "baseline": null,
+      "held": false
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "crapper",
+      "kind": "tool",
+      "rule": "(tool)",
+      "status": "ok",
+      "mode": "enforce",
+      "count": 201,
+      "reason": null
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "crapper",
+      "kind": "rule",
+      "rule": "crap-over-30",
+      "status": "ok",
+      "mode": "enforce",
+      "count": 201,
+      "baseline": 201,
+      "held": true
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "knip",
+      "kind": "tool",
+      "rule": "(tool)",
+      "status": "ok",
+      "mode": "enforce",
+      "count": 89,
+      "reason": null
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "knip",
+      "kind": "rule",
+      "rule": "unused-exports",
+      "status": "ok",
+      "mode": "enforce",
+      "count": 89,
+      "baseline": 89,
+      "held": true
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "depcruise",
+      "kind": "tool",
+      "rule": "(tool)",
+      "status": "ok",
+      "mode": "enforce",
+      "count": 5,
+      "reason": null
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "depcruise",
+      "kind": "rule",
+      "rule": "import-cycle",
+      "status": "ok",
+      "mode": "enforce",
+      "count": 5,
+      "baseline": 4,
+      "held": true
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "rt-max-lines",
+      "kind": "tool",
+      "rule": "(tool)",
+      "status": "ok",
+      "mode": "enforce",
+      "count": 1,
+      "reason": null
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "rt-max-lines",
+      "kind": "rule",
+      "rule": "max-lines",
+      "status": "ok",
+      "mode": "enforce",
+      "count": 1,
+      "baseline": 1,
+      "held": true
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "semgrep",
+      "kind": "tool",
+      "rule": "(tool)",
+      "status": "did not run",
+      "mode": "enforce",
+      "count": null,
+      "reason": "semgrep is not installed on this runner"
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "osv",
+      "kind": "tool",
+      "rule": "(tool)",
+      "status": "invalid",
+      "mode": "enforce",
+      "count": null,
+      "reason": "its baseline file could not be read"
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "gitleaks",
+      "kind": "tool",
+      "rule": "(tool)",
+      "status": "ok",
+      "mode": "enforce",
+      "count": 0,
+      "reason": null
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "mutator",
+      "kind": "tool",
+      "rule": "(tool)",
+      "status": "ok",
+      "mode": "report",
+      "count": 0,
+      "reason": null
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "deps",
+      "kind": "tool",
+      "rule": "(tool)",
+      "status": "off",
+      "mode": "off",
+      "count": null,
+      "reason": null
+     }
+    ]
+   },
+   "ms": 6
+  }
+ },
+ "todo": {
+  "ok": true,
+  "destination": "https://github.com/example-org/example-product/discussions/7",
+  "source": "a GitHub Discussion (not the MCP)",
+  "data": {
+   "url": "https://github.com/example-org/example-product/discussions/7",
+   "title": "to-do list",
+   "body": "The live list of a made-up factory: what is left and why.\n\n<!-- snapshot -->\n**Snapshot:** checked on 2026-11-17 against `main` at `abc1234`.\n<!-- /snapshot -->\n\n## Как ведём этот список\nOne list for everything; an item is ticked with its evidence.\n\n## Куда мы идём и зачем\n**Goal:** a fresh install runs a train end to end.\n\n## Следующий этап: составы\nThe order the next trains ride in.\n- [ ] **1. Quiet «Harbor Express»** (~3 вагона, ~$30) → train [rt#9103](https://example.invalid/9103) formed\n- [ ] **2. A plan not formed yet** (1–2 вагона, ~$20)\n\n## Ждёт Maria\n- [ ] **Decide the reviewer swap** for the next train *(Maria)*\n  - [ ] **The quota question** under it *(сессия)*\n- [x] **A decision taken** last week *(Maria)*\n\n## Кандидаты в вагоны (ещё ни в каком составе)\n- [ ] **Device check again** **Чьё:** сессия — the step `9112:7.1` on a clean machine\n- [ ] **The tail of #9102** хвост: pay the bill, then close it\n- [x] **An old mention** of `9102:m1`, done\n\n## Изучаем (дискуссии без решения)\n- [ ] **A question still open** about the cache\n\n## Сбоку (не блокирует путь выше)\n- [ ] **A side task** that blocks nothing\n\n## Архив\n- [x] **Archived one**\n- [x] **Archived two**",
+   "updatedAt": "2026-11-17T11:40:00.000Z"
+  },
+  "ms": 400,
+  "read_at": "2026-11-17T11:58:00.000Z"
+ },
+ "health_at": "2026-11-17T11:59:00.000Z",
+ "star": {
+  "state": "none",
+  "error": null,
+  "repo": "omicron-soft/rational-trains",
+  "ms": 900,
+  "read_at": "2026-11-17T11:58:30.000Z"
+ }
+}

@@ -1,0 +1,7 @@
+{:entries [
+  {:name "route", :namespace "lib.calc", :complexity 8, :coverage 0.0, :crap 72.0}
+  {:name "ghost", :namespace "gone.module", :complexity 7, :coverage 0.0, :crap 56.0}
+  {:name "area", :namespace "lib.shapes", :complexity 6, :coverage 25.0, :crap 21.1875}
+  {:name "total", :namespace "lib.calc.Ledger", :complexity 3, :coverage 50.0, :crap 4.125}
+  {:name "add", :namespace "lib.calc", :complexity 1, :coverage 100.0, :crap 1.0}
+]}

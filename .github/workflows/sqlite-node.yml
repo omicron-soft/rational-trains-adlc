@@ -1,0 +1,46 @@
+# The SQLite journal's tests on the newest Node 24 and Node 26 (#2111): their SQLite refuses a CTE read after a view's
+# cursors (3.54.1), which the test runner's pinned Node does not carry (#1502). Never an alias, which may pick a pre-release.
+# Linux minutes, only on pull requests that touch the journal's reads.
+name: sqlite-node
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main, 'train/*']
+    paths:
+      - lib/sqlite.mjs
+      - quality/sqlite-*.mjs
+      - quality/views-sqlite/**
+      - quality/railgun-report.mjs
+      - quality/history.mjs
+      - quality/journal-check.mjs
+      - quality/check-views/**
+      - ci/test/sqlite-railgun.test.mjs
+      - ci/test/sqlite-trends.test.mjs
+      - ci/test/sqlite-views-664.test.mjs
+      - ci/test/sqlite-views.test.mjs
+      - ci/test/sqlite-twins.test.mjs
+      - ci/test/sqlite-scorecard.test.mjs
+      - ci/test/sqlite-scorecard-runs.test.mjs
+      - ci/test/sqlite-reads-cte.test.mjs
+      - .github/workflows/sqlite-node.yml
+
+permissions:
+  contents: read
+
+jobs:
+  sqlite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['24', '26']
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ matrix.node }}
+      - run: node -p "process.version + ', SQLite ' + new (require('node:sqlite').DatabaseSync)(':memory:').prepare('SELECT sqlite_version() AS v').get().v"
+      - run: node --import ./lib/test-names.mjs --test ci/test/sqlite-railgun.test.mjs ci/test/sqlite-trends.test.mjs ci/test/sqlite-views-664.test.mjs ci/test/sqlite-views.test.mjs ci/test/sqlite-twins.test.mjs ci/test/sqlite-scorecard.test.mjs ci/test/sqlite-scorecard-runs.test.mjs ci/test/sqlite-reads-cte.test.mjs
+      - run: node quality/sqlite-views.mjs --check

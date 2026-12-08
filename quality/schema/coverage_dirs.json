@@ -1,0 +1,122 @@
+[
+  {
+    "name": "run_id",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "The run (test_runs.run_id)."
+  },
+  {
+    "name": "dir",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "The directory under the app's src folder: its first folder, pages/<name> for a page, (root) for a file directly in src. Key with run_id."
+  },
+  {
+    "name": "recorded_at",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED",
+    "description": "When this row was written. Append-only: the latest row per (run_id, dir) counts (view coverage_dirs_latest)."
+  },
+  {
+    "name": "source",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "build."
+  },
+  {
+    "name": "started_at",
+    "type": "TIMESTAMP",
+    "mode": "NULLABLE",
+    "description": "The run's start. The partition column."
+  },
+  {
+    "name": "commit",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "files",
+    "type": "INT64",
+    "mode": "NULLABLE",
+    "description": "Source files measured in the directory."
+  },
+  {
+    "name": "lines_pct",
+    "type": "FLOAT64",
+    "mode": "NULLABLE",
+    "description": "Covered lines, percent; null when the directory has none."
+  },
+  {
+    "name": "lines_covered",
+    "type": "INT64",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "lines_total",
+    "type": "INT64",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "statements_pct",
+    "type": "FLOAT64",
+    "mode": "NULLABLE",
+    "description": "Covered statements, percent; null when the directory has none."
+  },
+  {
+    "name": "statements_covered",
+    "type": "INT64",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "statements_total",
+    "type": "INT64",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "branches_pct",
+    "type": "FLOAT64",
+    "mode": "NULLABLE",
+    "description": "Covered branches, percent; null when the directory has none."
+  },
+  {
+    "name": "branches_covered",
+    "type": "INT64",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "branches_total",
+    "type": "INT64",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "functions_pct",
+    "type": "FLOAT64",
+    "mode": "NULLABLE",
+    "description": "Covered functions, percent; null when the directory has none."
+  },
+  {
+    "name": "functions_covered",
+    "type": "INT64",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "functions_total",
+    "type": "INT64",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "repo",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "The repository (owner/name) of the deployment that wrote the row (#1638): stamped by the journal's one writer, and only for a deployment that names itself (RT_DEPLOYMENT, #1635). NULL is the first deployment's: its writers never set it, and its rows are not backfilled."
+  },
+  {
+    "name": "rt_version",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "The version of the system whose code wrote the row (#1749): the semver in the writing checkout's own version file under rational-trains/ (#1746), stamped by the journal's one writer; a cloud build's from the tree it was given. NULL for a row written before the column, or when that file is missing or not semver: never a guess."
+  },
+  { "name": "plugin_version", "type": "STRING", "mode": "NULLABLE", "description": "The version of the Claude Code plugin that ran the process that did the work (#939): the semver in the manifest under CLAUDE_PLUGIN_ROOT, stamped by the journal's one writer; a station or a collector stamps the producer's, from its file or its logged verdict, never its own. NULL where no plugin ran it, the manifest is unreadable, or the producer carried none: never a guess." },
+  { "name": "node_version", "type": "STRING", "mode": "NULLABLE", "description": "The Node.js version of the process that did the work (#939), as process.versions.node gives it, stamped like plugin_version: the producer's, never the station's or the collector's. NULL for a row written before the column, or a producer that carried none." },
+  { "name": "settings_digest", "type": "STRING", "mode": "NULLABLE", "description": "The settings digest of the process that did the work (#938, #939): settings_snapshots holds its rows under this digest. Stamped like plugin_version: the producer's, never the station's or the collector's. NULL for a row written before the column, or a producer that carried none." }
+]

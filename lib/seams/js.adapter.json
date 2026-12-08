@@ -1,0 +1,16 @@
+{
+  "kind": "product-adapter",
+  "id": "js",
+  "lockfiles": [
+    { "file": "pnpm-lock.yaml", "manager": "pnpm", "format": "pnpm-lock", "osv": true, "installs": true },
+    { "file": "package-lock.json", "manager": "npm", "format": "npm-lock", "osv": true, "installs": true },
+    { "file": "npm-shrinkwrap.json", "manager": "npm", "format": "npm-lock", "osv": true, "installs": false },
+    { "file": "yarn.lock", "manager": "yarn", "format": "yarn-lock", "osv": false, "installs": false }
+  ],
+  "managers": {
+    "pnpm": { "install": "pnpm install --frozen-lockfile", "run": { "command": "pnpm", "separator": "" }, "exec": ["pnpm", "exec"], "filters": true },
+    "npm": { "install": "npm ci", "run": { "command": "npm", "separator": "--" }, "exec": ["npx"], "filters": false },
+    "yarn": { "install": "yarn install --frozen-lockfile", "run": { "command": "yarn", "separator": "" }, "exec": ["yarn", "exec"], "filters": false }
+  },
+  "scripts": "npm"
+}

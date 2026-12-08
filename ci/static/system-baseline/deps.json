@@ -1,0 +1,7 @@
+{
+  "tool": "deps",
+  "mode": "report",
+  "note": "The factory's own (#878), moved off the first product's file in ci/static/baseline/. Report mode, the only mode it has: deps is telemetry, never a gate (#1756). Its counts go to the journal; docs/designs/static-analysis/deps.md has the rules.",
+  "rules": {},
+  "reportOnly": {}
+}

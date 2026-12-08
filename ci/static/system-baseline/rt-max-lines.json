@@ -1,0 +1,9 @@
+{
+  "tool": "rt-max-lines",
+  "mode": "enforce",
+  "note": "The first baseline (#1256): the files of rational-trains/ above 800 lines of code on 2026-10-21, on train/0.5.25 after #1247 split the five largest. The one left is a test, cloud-reviewer/test/train-dispatch.test.mjs (1476). The config is rational-trains/eslint.config.mjs; a disable comment does not count (suppressed-max-lines is held at 0).",
+  "rules": {
+    "max-lines": 1
+  },
+  "reportOnly": {}
+}

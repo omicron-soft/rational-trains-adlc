@@ -1,0 +1,122 @@
+{
+ "numTotalTestSuites": 3,
+ "numPassedTestSuites": 2,
+ "numFailedTestSuites": 1,
+ "numTotalTests": 8,
+ "numPassedTests": 6,
+ "numFailedTests": 1,
+ "numPendingTests": 1,
+ "startTime": 1791341397304,
+ "success": false,
+ "testResults": [
+  {
+   "assertionResults": [
+    {
+     "ancestorTitles": [
+      "the allowed currencies"
+     ],
+     "fullName": "the allowed currencies is PLN and Table A, without XDR",
+     "status": "passed",
+     "title": "is PLN and Table A, without XDR",
+     "duration": 4.613350000000082,
+     "failureMessages": []
+    },
+    {
+     "ancestorTitles": [
+      "the allowed currencies"
+     ],
+     "fullName": "the allowed currencies never offers BYN, BGN or XDR",
+     "status": "passed",
+     "title": "never offers BYN, BGN or XDR",
+     "duration": 3.241862000000083,
+     "failureMessages": []
+    },
+    {
+     "ancestorTitles": [
+      "the allowed currencies"
+     ],
+     "fullName": "the allowed currencies lets an account be held only in an allowed currency",
+     "status": "passed",
+     "title": "lets an account be held only in an allowed currency",
+     "duration": 0.7999099999999544,
+     "failureMessages": []
+    }
+   ],
+   "startTime": 1791341489114,
+   "endTime": 1791341489128.3657,
+   "status": "passed",
+   "message": "",
+   "name": "/app/apps/web/src/test/currency/allowedCurrencies.test.js"
+  },
+  {
+   "assertionResults": [
+    {
+     "ancestorTitles": [
+      "money formatting (#366)"
+     ],
+     "fullName": "money formatting (#366) puts the code after a whole-unit figure",
+     "status": "passed",
+     "title": "puts the code after a whole-unit figure",
+     "duration": 4.226930999999922,
+     "failureMessages": []
+    },
+    {
+     "ancestorTitles": [
+      "money formatting (#366)"
+     ],
+     "fullName": "money formatting (#366) shows an em dash, not a zero, for no figure",
+     "status": "passed",
+     "title": "shows an em dash, not a zero, for no figure",
+     "duration": 1.2848360000000412,
+     "failureMessages": []
+    },
+    {
+     "ancestorTitles": [
+      "money formatting (#366)"
+     ],
+     "fullName": "money formatting (#366) has no złoty-only formatter left",
+     "status": "passed",
+     "title": "has no złoty-only formatter left",
+     "duration": 1.7902070000000094,
+     "failureMessages": []
+    }
+   ],
+   "startTime": 1791341495023,
+   "endTime": 1791341495032.264,
+   "status": "passed",
+   "message": "",
+   "name": "/app/apps/web/src/test/currency/format.test.js"
+  },
+  {
+   "assertionResults": [
+    {
+     "ancestorTitles": [
+      "money formatting (#366)"
+     ],
+     "fullName": "money formatting (#366) puts the code after a whole-unit figure",
+     "status": "failed",
+     "title": "puts the code after a whole-unit figure",
+     "duration": 4.226930999999922,
+     "failureMessages": [
+      "AssertionError: expected 1 to be 2"
+     ]
+    },
+    {
+     "ancestorTitles": [
+      "money formatting (#366)"
+     ],
+     "fullName": "money formatting (#366) puts the code after a whole-unit figure",
+     "status": "skipped",
+     "title": "skipped one",
+     "duration": 4.226930999999922,
+     "failureMessages": []
+    }
+   ],
+   "startTime": 1791341495023,
+   "endTime": 1791341495032.264,
+   "status": "failed",
+   "message": "",
+   "name": "/app/apps/web/src/test/currency/broken.test.jsx"
+  }
+ ]
+}

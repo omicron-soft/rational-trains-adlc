@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "static.schema.json",
+  "title": "The static seam: one analyser's findings, counted per rule against its baseline (#454; today's adapters as declarations are #455, the registry #461, SARIF #463)",
+  "$defs": {
+    "count": { "type": "integer", "minimum": 0 },
+    "declaration": {
+      "type": "object",
+      "required": ["tool", "format"],
+      "additionalProperties": false,
+      "properties": {
+        "tool": { "$ref": "envelope.schema.json#/$defs/name" },
+        "format": { "description": "findings: the static stage's own shape, the adapter answering in the envelope; sarif: the command writes SARIF 2.1.0, which the factory reads by the SARIF profile.", "enum": ["findings", "sarif"] },
+        "applicable": {
+          "description": "The tool runs only where these hold; elsewhere its result is not-applicable.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "files": { "description": "Each a path, or a list of paths one of which will do.", "type": "array", "items": { "type": ["string", "array"], "minLength": 1, "minItems": 1, "items": { "$ref": "envelope.schema.json#/$defs/text" } } },
+            "onPath": { "type": "array", "items": { "$ref": "envelope.schema.json#/$defs/name" } },
+            "packages": { "description": "The app's packages it needs.", "type": "array", "items": { "$ref": "envelope.schema.json#/$defs/text" } },
+            "dirs": { "description": "The folders it runs from on this machine.", "type": "array", "items": { "$ref": "envelope.schema.json#/$defs/text" } },
+            "systemOnly": { "description": "Only where the system is the repository's root.", "type": "boolean" }
+          }
+        },
+        "limitMs": { "type": "integer", "minimum": 1 },
+        "module": { "$ref": "#/$defs/module" },
+        "sarif": { "$ref": "#/$defs/sarif" }
+      }
+    },
+    "sarif": {
+      "description": "The SARIF profile (#463), with format sarif: where the command writes its SARIF 2.1.0, and the rules a run with no result of theirs counts at 0. ci/static/sarif.mjs reads it.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "output": { "description": "A file of the tree, from its root; stdout where it names none.", "$ref": "envelope.schema.json#/$defs/relative" },
+        "rules": { "type": "array", "items": { "$ref": "envelope.schema.json#/$defs/text" } }
+      }
+    },
+    "module": {
+      "description": "The module profile (#455): a factory adapter exporting run(ctx), read by ci/static/declare.mjs, which invoke runs; each reason is the adapter's own.",
+      "type": "object",
+      "required": ["file"],
+      "additionalProperties": false,
+      "properties": {
+        "file": { "$ref": "envelope.schema.json#/$defs/relative" },
+        "reportOnly": { "$ref": "envelope.schema.json#/$defs/text" },
+        "notLocal": { "$ref": "envelope.schema.json#/$defs/text" },
+        "afterTests": { "$ref": "envelope.schema.json#/$defs/text" }
+      }
+    },
+    "rule": {
+      "description": "One rule's count as ci/static/run.mjs's tally() writes it.",
+      "type": "object",
+      "required": ["count"],
+      "additionalProperties": false,
+      "properties": {
+        "count": { "$ref": "#/$defs/count" },
+        "severity": { "type": ["string", "null"] },
+        "places": { "type": "array", "items": { "type": "string" } },
+        "placesCut": { "$ref": "#/$defs/count" },
+        "drift": { "$ref": "#/$defs/count" },
+        "notes": { "type": "array", "items": { "type": "string" } },
+        "descriptions": { "type": "array", "items": { "type": "object" } },
+        "descriptionsCut": { "$ref": "#/$defs/count" }
+      }
+    },
+    "result": {
+      "type": "object",
+      "required": ["rules", "total", "metrics"],
+      "additionalProperties": false,
+      "properties": {
+        "rules": { "type": "object", "additionalProperties": { "$ref": "#/$defs/rule" } },
+        "total": { "$ref": "#/$defs/count" },
+        "metrics": { "type": "object", "additionalProperties": { "type": "number" } }
+      }
+    }
+  }
+}

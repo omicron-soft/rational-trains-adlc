@@ -1,0 +1,342 @@
+[
+  {
+    "name": "run_id",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "The run's folder in the reports bucket, e.g. 2026-10-07T02-48-09Z_fix-536-valuables-tails_a95f3d39_496eaa: the key."
+  },
+  {
+    "name": "recorded_at",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED",
+    "description": "When this row was written. Append-only: view test_runs_latest merges a run's rows, each column's newest non-null value, the verdict from a row built from the summary."
+  },
+  {
+    "name": "source",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "Who wrote the row: build (the Cloud Build step, right after summary.json), wrapper (rational-trains/ci/cloud-test.sh, adds cost and wall time, or the exit code alone when no summary arrived), backfill."
+  },
+  {
+    "name": "started_at",
+    "type": "TIMESTAMP",
+    "mode": "NULLABLE",
+    "description": "When the run was submitted (from the run id). The partition column."
+  },
+  {
+    "name": "build_id",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "The Cloud Build id."
+  },
+  {
+    "name": "branch",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "commit",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "Short commit, as cloud-test.sh names it; -dirty runs carry uncommitted changes."
+  },
+  {
+    "name": "dirty",
+    "type": "BOOL",
+    "mode": "NULLABLE",
+    "description": "The run's source had uncommitted changes."
+  },
+  {
+    "name": "pr",
+    "type": "INT64",
+    "mode": "NULLABLE",
+    "description": "The PR of the branch, when known (the wrapper and the backfill ask gh)."
+  },
+  {
+    "name": "version",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "VERSION at the run, four digits."
+  },
+  {
+    "name": "label",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "verdict",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "PASSED or FAILED. With no summary, FAILED unless the build exited 0."
+  },
+  {
+    "name": "exit_code",
+    "type": "INT64",
+    "mode": "NULLABLE",
+    "description": "The build's exit code, from the wrapper; null in a build row."
+  },
+  {
+    "name": "from_summary",
+    "type": "BOOL",
+    "mode": "REQUIRED",
+    "description": "Whether this row was built from the run's summary.json. false: the wrapper knew only the exit code (the summary never reached the bucket)."
+  },
+  {
+    "name": "tests_total",
+    "type": "INT64",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "tests_passed",
+    "type": "INT64",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "tests_failed",
+    "type": "INT64",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "tests_skipped",
+    "type": "INT64",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "files_total",
+    "type": "INT64",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "files_failed",
+    "type": "INT64",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "lint_errors",
+    "type": "INT64",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "lint_warnings",
+    "type": "INT64",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "reviewer_lane_present",
+    "type": "BOOL",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "reviewer_lane_pass",
+    "type": "INT64",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "reviewer_lane_fail",
+    "type": "INT64",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "runner_lane_present",
+    "type": "BOOL",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "runner_lane_pass",
+    "type": "INT64",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "runner_lane_fail",
+    "type": "INT64",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "vitest_seconds",
+    "type": "INT64",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "run_seconds",
+    "type": "INT64",
+    "mode": "NULLABLE",
+    "description": "The test step's own time, from summary.json."
+  },
+  {
+    "name": "wall_seconds",
+    "type": "INT64",
+    "mode": "NULLABLE",
+    "description": "End to end, as the wrapper saw it (upload, queue, build, report)."
+  },
+  {
+    "name": "build_seconds",
+    "type": "INT64",
+    "mode": "NULLABLE",
+    "description": "The build's run time, startTime to finishTime. Not the billed time: Cloud Build bills from createTime, provision_seconds earlier (#1029)."
+  },
+  {
+    "name": "provision_seconds",
+    "type": "INT64",
+    "mode": "NULLABLE",
+    "description": "The billed wait for a machine before the build ran, createTime to startTime (#1029; about 50 s). NULL on rows written before 2026-10-22."
+  },
+  {
+    "name": "cost_usd",
+    "type": "NUMERIC",
+    "mode": "NULLABLE",
+    "description": "(build_seconds + provision_seconds) at the Cloud Build rate of the run's own machine in its region (europe-central2, 2026-10-05 catalog: $0.0805 a minute on E2_HIGHCPU_32, $0.0201 on E2_HIGHCPU_8). Since #1663 a car's and a release-queue run into a train branch take RT_CAR_TEST_MACHINE, a --release, --coverage or --survey run RT_TEST_MACHINE; rows before it priced every run at RT_TEST_MACHINE. Rows written before 2026-10-22 priced build_seconds alone and are ~30 % low (#1029); they are not rewritten."
+  },
+  {
+    "name": "report_url",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "log_url",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "coverage_lines_pct",
+    "type": "FLOAT64",
+    "mode": "NULLABLE",
+    "description": "Coverage of lines, percent, over the app's src folder without the tests and generated files (#487); null when coverage was not taken."
+  },
+  {
+    "name": "coverage_statements_pct",
+    "type": "FLOAT64",
+    "mode": "NULLABLE",
+    "description": "Coverage of statements, percent, over the app's src folder without the tests and generated files (#487); null when coverage was not taken."
+  },
+  {
+    "name": "coverage_branches_pct",
+    "type": "FLOAT64",
+    "mode": "NULLABLE",
+    "description": "Coverage of branches, percent, over the app's src folder without the tests and generated files (#487); null when coverage was not taken."
+  },
+  {
+    "name": "coverage_functions_pct",
+    "type": "FLOAT64",
+    "mode": "NULLABLE",
+    "description": "Coverage of functions, percent, over the app's src folder without the tests and generated files (#487); null when coverage was not taken."
+  },
+  {
+    "name": "coverage_build",
+    "type": "BOOL",
+    "mode": "NULLABLE",
+    "description": "A coverage build (rational-trains/ci/cloud-test.sh --coverage, or the daily coverage build): instrumented and about twice as slow, so leave it out of pass rates and durations. Set by the build itself (#487); null for runs before it."
+  },
+  {
+    "name": "type_checked_pct",
+    "type": "FLOAT64",
+    "mode": "NULLABLE",
+    "description": "The share of the app's source files under type checking, percent to one decimal (summary.json typeChecked.pct, #961 and #694); null when it was not counted, never 0."
+  },
+  {
+    "name": "type_checked_files",
+    "type": "INT64",
+    "mode": "NULLABLE",
+    "description": "The app's source files under type checking: a .ts or .tsx file, or a .js or .jsx file whose leading comments carry @ts-check (summary.json typeChecked.checked, #961); null when not counted."
+  },
+  {
+    "name": "type_checked_total",
+    "type": "INT64",
+    "mode": "NULLABLE",
+    "description": "The app's source files the share is taken over, the tests and .d.ts files left out (summary.json typeChecked.total, #961); null when not counted."
+  },
+  {
+    "name": "repo",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "The repository (owner/name) of the deployment that wrote the row (#1638): stamped by the journal's one writer, and only for a deployment that names itself (RT_DEPLOYMENT, #1635). NULL is the first deployment's: its writers never set it, and its rows are not backfilled."
+  },
+  {
+    "name": "failed_gates",
+    "type": "STRING",
+    "mode": "REPEATED",
+    "description": "The gates the run failed (summary.json failedGates, #1701), from the same terms as its verdict: tests, suite-crash, lint, format, typecheck, typing, reviewer, ci, services, product:<name>, static. Empty on a PASSED run, and on a row whose summary had none (an older branch, a row written before the column): typing_failed, format_status, typecheck_errors and services_status tell the two apart."
+  },
+  {
+    "name": "typing_failed",
+    "type": "BOOL",
+    "mode": "NULLABLE",
+    "description": "Whether the typing ratchet failed the run (summary.json typing.failed, #961, #1701); null when it did not judge (no app source) or the summary names no gates (all five are NULL then)."
+  },
+  {
+    "name": "format_status",
+    "type": "INT64",
+    "mode": "NULLABLE",
+    "description": "The format lane's exit status (#1543, #1701); null when the product has no format:check, the status was missing or garbled, or the summary names no gates (all five are NULL then)."
+  },
+  {
+    "name": "typecheck_errors",
+    "type": "INT64",
+    "mode": "NULLABLE",
+    "description": "The type check's `error TS` lines (#693, #1701); null when the app has no typecheck script, the check reported no status, or the summary names no gates (all five are NULL then)."
+  },
+  {
+    "name": "services_status",
+    "type": "INT64",
+    "mode": "NULLABLE",
+    "description": "The services lane's exit status (#689, #1701); null when the branch has no such lane, the status was missing or garbled, or the summary names no gates (all five are NULL then)."
+  },
+  { "name": "rt_version", "type": "STRING", "mode": "NULLABLE", "description": "The version of the system whose code wrote the row (#1749): the semver in the writing checkout's own version file under rational-trains/ (#1746), stamped by the journal's one writer; a cloud build's from the tree it was given. NULL for a row written before the column, or when that file is missing or not semver: never a guess." },
+  {
+    "name": "coverage_changed_lines_pct",
+    "type": "FLOAT64",
+    "mode": "NULLABLE",
+    "description": "Coverage of the changed lines, percent (#1755): the lines the run's tree added or changed against coverage_changed_base, over the measured files only. Coverage builds only; null when no changed line was measured or none were given to the run, never 0 or 100."
+  },
+  {
+    "name": "coverage_changed_branches_pct",
+    "type": "FLOAT64",
+    "mode": "NULLABLE",
+    "description": "Coverage of the branches that start on a changed line, percent (#1755); null when none was measured, never 0 or 100."
+  },
+  {
+    "name": "coverage_changed_base",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "The commit the changed lines were taken against (#1755): a wrapper's coverage build, its merge base (a train branch's: main at the train's start); the nightly, main 24 hours before it. Null when the run had none."
+  },
+  {
+    "name": "survey",
+    "type": "BOOL",
+    "mode": "NULLABLE",
+    "description": "A survey's run (#1757, rt-survey; label survey): a repository's first figures, its starting point. Always a coverage build too (coverage_build), so no pass rate counts it. Null on every other run."
+  },
+  {
+    "name": "scope",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "The tests the run ran (#1825), from its test selection (rational-trains/ci/select-tests.mjs): 'affected' (the tests its change can reach) or 'full'. NULL reads as full: every run before the column, and any run with no selection, ran the whole suite. The suite's health figures count full runs only."
+  },
+  {
+    "name": "files_selected",
+    "type": "INT64",
+    "mode": "NULLABLE",
+    "description": "An affected run's test files (#1825), as its summary counts them; null for a full run, and when Vitest wrote no report (a crash is not an empty selection)."
+  },
+  {
+    "name": "cpu_cores",
+    "type": "INT64",
+    "mode": "NULLABLE",
+    "description": "The cores of the machine the run's test step ran on (#1666), as /proc/stat counts them: summary.json's cpu.cores. Null when nothing was sampled (no /proc/stat, as on macOS; a step shorter than one 2 s interval; a row written before the column)."
+  },
+  {
+    "name": "cpu_busy_avg",
+    "type": "FLOAT64",
+    "mode": "NULLABLE",
+    "description": "The cores busy on average while the tests ran (#1666), from the tests' start to the report's (run-tests.sh's marks), fractional (7.9 of 32): summary.json's cpu.busyAvg, from ci/cpu-sample.mjs's samples every 2 s. A local run's (RT_GCP_PROJECT=none) is the whole machine's, other work included. 0 is a machine sampled idle; null when nothing was sampled."
+  },
+  {
+    "name": "tests_retried",
+    "type": "INT64",
+    "mode": "NULLABLE",
+    "description": "The tests that passed only on a rerun by the product's own runner (#1840), the main suite's and every JUnit lane's summed: summary.json's retried, from a JUnit report's repeated case or its flakyFailure, flakyError, rerunFailure or rerunError child. A retried pass is still a pass. 0 is a run measured with none; null where no report measured reruns (a Vitest suite, jest-junit, an unreadable report, a row written before the column)."
+  },
+  { "name": "plugin_version", "type": "STRING", "mode": "NULLABLE", "description": "The version of the Claude Code plugin that ran the process that did the work (#939): the semver in the manifest under CLAUDE_PLUGIN_ROOT, stamped by the journal's one writer; a station or a collector stamps the producer's, from its file or its logged verdict, never its own. NULL where no plugin ran it, the manifest is unreadable, or the producer carried none: never a guess." },
+  { "name": "node_version", "type": "STRING", "mode": "NULLABLE", "description": "The Node.js version of the process that did the work (#939), as process.versions.node gives it, stamped like plugin_version: the producer's, never the station's or the collector's. NULL for a row written before the column, or a producer that carried none." },
+  { "name": "settings_digest", "type": "STRING", "mode": "NULLABLE", "description": "The settings digest of the process that did the work (#938, #939): settings_snapshots holds its rows under this digest. Stamped like plugin_version: the producer's, never the station's or the collector's. NULL for a row written before the column, or a producer that carried none." },
+  { "name": "car_issue", "type": "INTEGER", "mode": "NULLABLE", "description": "The car the row is of (#1995): its writer's explicit car, else its car branch's (feat/<car>-<slug> or fix/<car>-<slug>); NULL where the writer could not know it, never a guess, and for a row written before the column. Beside pr, which stays the key (#1582)." }
+]

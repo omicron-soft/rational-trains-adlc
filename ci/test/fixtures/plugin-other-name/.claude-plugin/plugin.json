@@ -1,0 +1,6 @@
+{
+  "name": "fixture-plugin",
+  "version": "0.0.1",
+  "description": "A fixture plugin whose marketplace entry names another plugin.",
+  "author": { "name": "Fixture" }
+}

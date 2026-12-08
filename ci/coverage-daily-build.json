@@ -1,0 +1,63 @@
+{
+  "steps": [
+    {
+      "id": "clone",
+      "name": "gcr.io/cloud-builders/git:latest@sha256:71b22af1f4f7550d9a6222326ebb7dd2478d7298eacc08c1912a75d34f8ec667",
+      "entrypoint": "bash",
+      "secretEnv": ["DEPLOY_KEY"],
+      "args": [
+        "-c",
+        "set -euo pipefail; umask 077; key=$$(mktemp); printf '%s\\n' \"$$DEPLOY_KEY\" > \"$$key\"; printf '%s\\n' 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > /tmp/known_hosts; GIT_SSH_COMMAND=\"ssh -i $$key -o IdentitiesOnly=yes -o UserKnownHostsFile=/tmp/known_hosts -o StrictHostKeyChecking=yes\" git clone --quiet git@github.com:{{repo}}.git /workspace/src; rm -f \"$$key\"; git -C /workspace/src rev-parse --short=8 HEAD > /workspace/commit; base=$$(git -C /workspace/src rev-list -1 --first-parent --before='24 hours ago' HEAD); from='main 24 hours before this build'; if [ -z \"$$base\" ]; then base=$$(git -C /workspace/src rev-parse -q --verify HEAD~1 || true); from='HEAD~1: the clone holds no older commit'; fi; printf '%s\\n' \"$$base\" > /workspace/base; printf '%s\\n' \"$$from\" > /workspace/base-from; if [ -n \"$$base\" ]; then git -C /workspace/src diff --unified=0 --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ \"$$base\" HEAD > /workspace/changed.diff || : > /workspace/base; fi; echo \"== main at $$(cat /workspace/commit), changed lines against $${base:0:8} ($$from)\""
+      ]
+    },
+    {
+      "id": "journal",
+      "name": "node:24@sha256:9d266751ca3d7fdbe651c878ffd5ad0a42fed49a18c283509267c97f025b7496",
+      "dir": "/workspace/src",
+      "entrypoint": "bash",
+      "env": ["RT_GCP_PROJECT={{project}}", "RT_GCP_REGION={{region}}", "RT_DATASET={{dataset}}", "RT_REPO_OWNER={{repo_owner}}", "RT_REPO_NAME={{repo_name}}", "RT_DEPLOYMENT={{deployment}}", "RT_INSTALL_ID={{install_id}}"],
+      "args": [
+        "-c",
+        "node rational-trains/quality/backfill-railgun.mjs --main --build || { echo \"== main_commits not collected (exit $$?): the build goes red after the tests\"; : > /workspace/journal-failed; }"
+      ]
+    },
+    {
+      "id": "runner",
+      "name": "node:24@sha256:9d266751ca3d7fdbe651c878ffd5ad0a42fed49a18c283509267c97f025b7496",
+      "dir": "/workspace/src",
+      "entrypoint": "bash",
+      "args": [
+        "-c",
+        "set -euo pipefail; node rational-trains/ci/runner-tag.mjs > /workspace/tag; node rational-trains/ci/runner-tag.mjs --stage /workspace/runner/manifests --dockerfile /workspace/runner/Dockerfile > /dev/null; echo \"== runner $$(cat /workspace/tag)\"; node rational-trains/ci/changed-lines.mjs --diff /workspace/changed.diff --base \"$$(cat /workspace/base)\" --from \"$$(cat /workspace/base-from)\" --out rational-trains/ci/changed-lines.json || echo \"== the changed lines' coverage will not be measured\""
+      ]
+    },
+    {
+      "id": "tests",
+      "name": "gcr.io/cloud-builders/docker:20.10.24@sha256:2d89b48c704ddcc4a199dd1cc70c21813fb675227600f19cb77e5bbf368012bc",
+      "entrypoint": "bash",
+      "secretEnv": ["APP_ENV", "NTFY_TOPIC", "RT_GITHUB_ALERTS_TOKEN"],
+      "args": [
+        "-c",
+        "set -uo pipefail; img={{region}}-docker.pkg.dev/{{project}}/{{runner_repository}}/app-test-runner:$$(cat /workspace/tag); if ! docker pull -q \"$$img\"; then echo \"== no runner $$img yet: building it here\"; docker build -q --platform linux/amd64 -t \"$$img\" /workspace/runner; fi; commit=$$(cat /workspace/commit); run=\"$$(date -u +%Y-%m-%dT%H-%M-%SZ)_main_$${commit}_daily\"; docker run --rm --network=cloudbuild -e APP_ENV -e RT_GITHUB_ALERTS_TOKEN -e BUILD_ID=$BUILD_ID -e RUN_LABEL=coverage-daily -e RUN_BRANCH=main -e \"RUN_COMMIT=$$commit\" -e \"RUN_DIR=$$run\" -e REPORTS_BUCKET={{reports_bucket}} -e RT_GCP_PROJECT={{project}} -e RT_GCP_REGION={{region}} -e RT_DATASET={{dataset}} -e RT_REPO_OWNER={{repo_owner}} -e RT_REPO_NAME={{repo_name}} -e RT_DEPLOYMENT={{deployment}} -e RUN_DEPLOYMENT={{deployment}} -e RT_INSTALL_ID={{install_id}} -e RUN_SYSTEM_NAME={{system_name_word}} -e VITEST_COVERAGE=1 -v /workspace/src:/workspace/src -w /workspace/src \"$$img\" bash rational-trains/ci/run-tests.sh; rc=$$?; report=\"https://storage.cloud.google.com/{{reports_bucket}}/$$run/report.html\"; echo \"== coverage build of main $$commit finished: tests exit $$rc\"; echo \"== report: $$report\"; if [ \"$$rc\" -ne 0 ]; then failed=$$(sed -n '/\"tests\": {/,/}/s/^ *\"failed\": \\([0-9]*\\).*/\\1/p' /workspace/src/report/summary.json 2>/dev/null | head -n 1); if printf 'coverage-daily red on main %s: %s failed tests, report %s\\n' \"$$commit\" \"$${failed:-an unknown number of}\" \"$$report\" | curl -fsS --max-time 30 --retry 2 -o /dev/null -H \"Title: coverage-daily red\" -H \"Priority: high\" -H \"Tags: rotating_light\" --data-binary @- -K <(printf 'url = \"https://ntfy.sh/%s\"\\n' \"$$NTFY_TOPIC\") 2>/dev/null; then echo \"== pushed: coverage-daily red\"; else echo \"== the push did not go out (curl exit $$?): the build stays red\"; fi; fi; exit \"$$rc\""
+      ]
+    },
+    {
+      "id": "journal-verdict",
+      "name": "node:24@sha256:9d266751ca3d7fdbe651c878ffd5ad0a42fed49a18c283509267c97f025b7496",
+      "entrypoint": "bash",
+      "args": ["-c", "if [ -e /workspace/journal-failed ]; then echo '== the journal step did not collect main_commits (its log says why): the build is red'; exit 1; fi"]
+    }
+  ],
+  "availableSecrets": {
+    "secretManager": [
+      { "versionName": "projects/{{project}}/secrets/ci-repo-deploy-key/versions/latest", "env": "DEPLOY_KEY" },
+      { "versionName": "projects/{{project}}/secrets/ci-app-env/versions/latest", "env": "APP_ENV" },
+      { "versionName": "projects/{{project}}/secrets/ci-ntfy-topic/versions/latest", "env": "NTFY_TOPIC" },
+      { "versionName": "projects/{{project}}/secrets/ci-github-alerts-token/versions/latest", "env": "RT_GITHUB_ALERTS_TOKEN" }
+    ]
+  },
+  "serviceAccount": "projects/{{project}}/serviceAccounts/ci-tester@{{project}}.iam.gserviceaccount.com",
+  "options": { "machineType": "{{test_machine}}", "logging": "CLOUD_LOGGING_ONLY" },
+  "timeout": "2400s",
+  "tags": ["app-tests", "coverage-daily"]
+}

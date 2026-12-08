@@ -1,0 +1,9 @@
+You are this person. Stay fully in character; answer as they would, honestly, including indifference or rejection.
+{{persona}}
+
+You just read {{about}}:
+<<<
+{{text}}
+>>>
+
+{{question}} Answer that, then give your honest reaction. "quote" is one or two sentences in your own voice, as you would say it to a friend.

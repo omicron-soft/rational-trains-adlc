@@ -1,0 +1,413 @@
+// @ts-check
+// #957: the rehearsal's repositories on GitHub, each made or deleted behind one guard, and the system's N and N+1.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+import { compareVersions, releaseRepo, TAG, versionAt } from '../../ci/copy-refresh.mjs';
+import { readJson } from '../../lib/files.mjs';
+import { REHEARSAL } from '../../lib/plugin-refresh.mjs';
+import { MANIFEST } from '../../lib/plugin-version.mjs';
+import { systemRoot } from '../../lib/system-root.mjs';
+import { supportedRange } from '../../lib/version.mjs';
+import { MARK } from '../deployment.mjs';
+import { assetNames, MANIFEST as ARTIFACT, SUMS, sumsOf } from '../release-artifact.mjs';
+
+export const PREFIX = 'rt-rehearsal-';
+export const NAME = REHEARSAL;
+export const FIXTURE = path.join(systemRoot(), 'train', 'setup', 'rehearsal-product.json');
+
+/**
+ * @typedef {import('./rehearsal.mjs').Ctx} Ctx
+ * @typedef {import('./rehearsal.mjs').Ran} Ran
+ * @typedef {import('./rehearsal.mjs').Repo} Repo
+ * @typedef {import('./rehearsal.mjs').Said} Said
+ * @typedef {{ initial: string | null, target: string | null, candidate: string, source: string, walk?: string[], line?: boolean }} Versions walk: the bridge walk's releases (#958); line: the previous line's last read (#1983)
+ */
+
+export const WAIT = '⏳';
+/** #1095: a repository the check could not delete, every functional and removal rung ✅: the owner's step, never a ❌. */
+export const OWED = MARK.notMine;
+const SCOPE = 'delete_repo';
+/** A merge on GitHub stood in for, past the push guard the wizard installs in the clone: #1870 */
+export const TO_MAIN = ['push', '-q', '--no-verify', 'origin', 'main'];
+
+export const ok = (/** @type {string} */ text) => ({ mark: MARK.ok, text });
+export const bad = (/** @type {string} */ text) => ({ mark: MARK.bad, text });
+export const waiting = (/** @type {string} */ text, /** @type {string[]} */ lines = []) => ({ mark: WAIT, text, lines });
+/** @param {Ran} r */
+export const lastLine = (r) => `${r.stdout}\n${r.stderr}`.trim().split('\n').filter((l) => l.trim()).at(-1)?.trim() ?? `exit ${r.status}`;
+
+/** #1813: a failed run's every line, said under its ❌ and kept in the report past a later run that passes. @param {Ctx} c @param {Repo} repo @param {Ran} r @param {string} what @returns {Said} */
+export function failedWhole(c, repo, r, what) {
+  const output = `${r.stdout}\n${r.stderr}`.split('\n').filter((l) => l.trim()).map((l) => l.trimEnd());
+  (repo.lines ??= {})[`${what} exit ${r.status} at ${c.io.now().toISOString().slice(11, 16)}, its whole output`] = output;
+  return { ...bad(`${what} exit ${r.status}: ${lastLine(r)}; its whole output below`), lines: output };
+}
+
+/** #2073: update.mjs's teammates' steps, apart from this machine's. */
+export const TEAMMATES = 'What your teammates do:';
+
+/** update.mjs's "What is left for you" lines, or `head`'s, its last summary's. @param {string} text @returns {string[]} */
+export function leftIn(text, head = 'What is left for you:') {
+  const lines = text.split('\n');
+  const after = lines.slice(lines.lastIndexOf(head) + 1 || lines.length);
+  const end = after.findIndex((l) => !l.startsWith('  '));
+  return after.slice(0, end < 0 ? after.length : end).map((l) => l.trim()).filter((l) => l !== 'nothing');
+}
+
+/** The deployment check's ❌ lines; null once it reads green. @param {Ran} r @returns {string | null} */
+export function redOf(r) {
+  const red = r.stdout.split('\n').filter((l) => l.startsWith(`  ${MARK.bad}`)).map((l) => l.trim().slice(2));
+  return red.length ? `${red.length} ❌: ${red.join('; ')}` : /^\d+ ✅/m.test(r.stdout) ? null : 'no verdict';
+}
+
+/**
+ * #1032: the checkout on origin/main, as a session start's hook moves it there (RT_PRIMARY_FOLLOWS_MAIN=yes), which is why
+ * update.mjs leaves no pull line. @param {Ctx} c @param {string} dir @param {NodeJS.ProcessEnv} [env] @returns {string | null} why not
+ */
+export function follow(c, dir, env) {
+  const r = c.io.run('git', ['-C', dir, 'pull', '-q', '--ff-only', 'origin', 'main'], { env });
+  return r.status === 0 ? null : `the checkout did not follow origin/main, as a session start moves it: git pull: ${lastLine(r)}`;
+}
+/** @template T @param {() => T} read @returns {T | null} null: it threw */
+export const tried = (read) => {
+  try {
+    return read();
+  } catch {
+    return null;
+  }
+};
+/** @param {import('./rehearsal.mjs').State} state @param {Repo} repo */
+export const urlOf = (state, repo) => `https://github.com/${state.owner}/${repo.name}.git`;
+/** #1247: the candidate's head commit, which a release check records and a resume must match. @param {Ctx['io']} io @param {string} candidate */
+const headOf = (io, candidate) => io.run('git', ['-C', candidate, 'rev-parse', 'HEAD']).stdout.trim();
+
+/** @param {Ctx} c @param {string[]} args @param {string} [input] @returns {{ ok: boolean, out: string }} */
+export const gh = (c, args, input) => {
+  try {
+    return { ok: true, out: c.io.gh(args, input) };
+  } catch (error) {
+    // #1095: gh's own words are on its stderr; the message's first line is only "Command failed: gh …".
+    const said = String(/** @type {any} */ (error)?.stderr ?? '').trim().split('\n').map((l) => l.trim()).filter(Boolean);
+    return { ok: false, out: said.length ? said.join(' ') : String(/** @type {Error} */ (error)?.message ?? error).trim().split('\n')[0] };
+  }
+};
+
+/** @param {Ctx} c @param {string} system @param {string} rel @param {string[]} args @param {{ cwd?: string, env?: NodeJS.ProcessEnv, timeoutMs?: number }} o */
+export const runTool = (c, system, rel, args, o) => {
+  const [file, ...rest] = c.io.tool(system, rel);
+  return c.io.run(file, [...rest, ...args], o);
+};
+
+/** D5: a name outside the rehearsal's own is refused before gh runs. @param {Ctx} c @param {'create' | 'delete'} act @param {string} name @param {string} [about] @returns {string | null} why not */
+export function repoAct(c, act, name, about = '') {
+  const full = `${c.state.owner}/${name}`;
+  if (!NAME.test(name)) return `gh repo ${act} ${full}: refused, the rehearsal ${act}s only its own names, ${PREFIX}<date>-<n>`;
+  const r = gh(c, ['repo', act, full, ...(act === 'create' ? ['--private', '--description', about] : ['--yes'])]);
+  return r.ok ? null : `gh repo ${act} ${full}: ${r.out}`;
+}
+
+const NOT_FOUND = /Could not resolve to a Repository/;
+
+/**
+ * #1095: deleted, or already gone, as the owner deletes what was left to them; else why not, in gh's words and the scope deleting
+ * takes. @param {Ctx} c @param {string} name @returns {{ why: string, text?: undefined } | { why: null, text: string }}
+ */
+export function deleteOf(c, name) {
+  const full = `${c.state.owner}/${name}`;
+  const why = repoAct(c, 'delete', name);
+  if (!why) return { why: null, text: `${full} deleted from GitHub` };
+  // #1247 C1: a listing misses what a token cannot see or past its limit; only GitHub's "not found" by name reads it gone.
+  const seen = gh(c, ['repo', 'view', full, '--json', 'name']);
+  if (!seen.ok && NOT_FOUND.test(seen.out)) return { why: null, text: `${full} is gone from GitHub, deleted by its owner` };
+  return { why: why.includes(SCOPE) ? why : `${why} (deleting takes a token with the ${SCOPE} scope)` };
+}
+
+/** The repositories left for the owner to delete, the releases' last. @param {import('./rehearsal.mjs').State} state */
+export const owedOf = (state) => [...state.repos.filter((r) => r.rungs.delete?.mark === OWED).map((r) => r.name), ...(state.system?.owed && !state.system.deleted ? [state.system.name] : [])];
+
+/** The owner's step for what the check could not delete. @param {Ctx} c @param {string[]} names */
+export const ownerStep = (c, names) => [`gh auth refresh -s ${SCOPE}`, ...names.map((n) => `gh repo delete ${c.state.owner}/${n} --yes`)];
+
+/** @param {Ctx} c @param {import('./rehearsal.mjs').System} sys @returns {number} */
+export function deleteReleases(c, sys) {
+  const got = deleteOf(c, sys.name);
+  c.io.say(got.why ? `${OWED} ${sys.repo}, the rehearsal's releases, left for the owner to delete: ${got.why}` : `${MARK.ok} ${got.text}, the rehearsal's releases with it`);
+  if (got.why) {
+    sys.owed = got.why;
+    return 4;
+  }
+  delete sys.owed;
+  sys.deleted = c.io.now().toISOString();
+  return 0;
+}
+
+/**
+ * #1247: a kept check resumes only for the candidate it was made for; one with no releases recorded for none.
+ * @param {Ctx['io']} io @param {import('./rehearsal.mjs').State | null} kept @param {string} candidate @param {string | null} target
+ */
+export const rehearses = (io, kept, candidate, target) => {
+  const sys = kept?.system;
+  return Boolean(sys?.commit && sys.target === (target ?? versionAt(path.join(candidate, 'VERSION'))) && sys.commit === headOf(io, candidate));
+};
+
+const NOTES = /^(?:CHANGELOG\.md|changelog\.d\/[^/]+\.md)$/;
+
+/**
+ * #1422: a kept check whose candidate moved in its notes alone since goes on; else why it cannot.
+ * @param {Ctx['io']} io @param {import('./rehearsal.mjs').State} kept @param {string} candidate @param {string | null} target @returns {import('./rehearsal.mjs').Moved}
+ */
+export function notesMoved(io, kept, candidate, target) {
+  const sys = kept.system;
+  if (!sys?.commit) return { why: 'its releases are no longer recorded' };
+  const version = target ?? versionAt(path.join(candidate, 'VERSION'));
+  if (sys.target !== version) return { why: `it rehearses v${sys.target}, and the candidate is v${version}` };
+  const to = headOf(io, candidate);
+  const diff = io.run('git', ['-C', candidate, 'diff', '--name-only', sys.commit, to]);
+  if (diff.status !== 0) return { why: `its commit ${sys.commit.slice(0, 12)} is not read in the candidate (${lastLine(diff)})` };
+  const files = diff.stdout.split('\n').filter(Boolean);
+  const other = files.filter((f) => !NOTES.test(f));
+  if (other.length) return { why: `the candidate changed more than its notes since ${sys.commit.slice(0, 12)}: ${other.slice(0, 5).join(', ')}${other.length > 5 ? ` and ${other.length - 5} more` : ''}` };
+  if (!files.length) return { why: `the candidate is another commit, ${to.slice(0, 12)}, and its notes did not move since ${sys.commit.slice(0, 12)}` };
+  return { from: sys.commit, to, files };
+}
+
+/**
+ * A check that goes on records the candidate's new head; one that cannot says why, before it is settled.
+ * @param {Ctx['io']} io @param {import('./rehearsal.mjs').Moved | null} moved @param {import('./rehearsal.mjs').State | null} kept @param {string} scratch
+ */
+export function carryOn(io, moved, kept, scratch) {
+  const sys = kept?.system;
+  if (!moved || !sys) return;
+  if ('why' in moved) return io.say(`rehearsal: the release check in ${scratch} cannot go on for this candidate: ${moved.why}`);
+  io.say(`== the candidate moved from ${moved.from.slice(0, 12)} to ${moved.to.slice(0, 12)} in its notes alone (${moved.files.join(', ')}): the check goes on, its releases built at ${(sys.built ?? moved.from).slice(0, 12)}`);
+  sys.built ??= moved.from;
+  sys.commit = moved.to;
+}
+
+/**
+ * #1247: a check made for another candidate, settled before a fresh one: what it owes deleted or read gone, else refused with the
+ * owner's lines; one still under way is refused. @param {Ctx['io']} io @param {import('./rehearsal.mjs').State} kept @param {string} scratch
+ * @returns {boolean} refused, its lines said; exit 2
+ */
+export function settle(io, kept, scratch) {
+  const sys = kept.system;
+  const was = `the release check in ${scratch} was made for another candidate (${sys ? `v${sys.target} at ${sys.commit?.slice(0, 12) ?? 'an unrecorded commit'}` : 'its releases no longer recorded'})`;
+  const over = kept.repos.every((r) => r.rungs.delete?.mark === MARK.ok || r.rungs.delete?.mark === OWED) && !(sys && !sys.deleted && !sys.owed);
+  if (!over) return (io.say(`rehearsal: refused, nothing done: ${was} and is under way: --delete it first, or give another --scratch; then --release-check again`), true);
+  const c = /** @type {Ctx} */ (/** @type {unknown} */ ({ io, state: kept }));
+  const left = owedOf(kept).filter((name) => {
+    const got = deleteOf(c, name);
+    if (!got.why) io.say(`${MARK.ok} ${got.text}`);
+    return got.why;
+  });
+  if (!left.length) return false;
+  io.say(`rehearsal: refused: ${was}, and what it left for the owner to delete is still there. From a terminal of yours, then --release-check again:`);
+  for (const line of ownerStep(c, left)) io.say(`  ${line}`);
+  return true;
+}
+
+/** The owner's step, said at the end of a run that leaves any. @param {Ctx} c @param {number} code */
+export function sayOwed(c, code) {
+  const owed = owedOf(c.state);
+  if (!owed.length) return;
+  c.io.say(`Left for the owner to delete, from a terminal of yours (nothing of them runs on this machine; ${code === 4 ? 'every other rung is ✅' : 'the ❌ above still stands'}), then --release-check again, which reads them gone:`);
+  for (const line of ownerStep(c, owed)) c.io.say(`  ${line}`);
+}
+
+/** @param {Ctx} c @param {number} count @param {Versions | null} versions @returns {Said} */
+export function create(c, count, versions) {
+  const { files, tasks } = JSON.parse(fs.readFileSync(FIXTURE, 'utf8'));
+  const listed = gh(c, ['repo', 'list', c.state.owner, '--json', 'name', '--limit', '1000']);
+  if (!listed.ok) return bad(`gh repo list: ${listed.out}`);
+  // #672: a name is free on GitHub and in this scratch folder and the default one.
+  const taken = new Set([...JSON.parse(listed.out).map((/** @type {any} */ r) => String(r.name)), ...[c.scratch, path.join(c.io.home, 'rt-rehearsal')].flatMap((d) => (fs.existsSync(d) ? fs.readdirSync(d) : []))]);
+  let n = 0;
+  const freeName = () => {
+    while (taken.has(`${PREFIX}${c.state.date}-${++n}`));
+    return `${PREFIX}${c.state.date}-${n}`;
+  };
+  const free = Array.from({ length: count + (versions ? 1 : 0) }, freeName);
+  if (versions) {
+    const made = systemOf(c, /** @type {string} */ (free.pop()), versions);
+    c.io.say(`${made.mark} ${made.text}`);
+    if (made.mark !== MARK.ok) return made;
+    if (c.state.system?.line?.from) free.push(freeName());
+  }
+  for (const name of free) {
+    const repo = /** @type {Repo} */ ({ name, tasks: [], rungs: {} });
+    const why = repoAct(c, 'create', name, 'A Rational Trains rehearsal: rehearsal.mjs --delete removes it');
+    if (why) return bad(why);
+    c.state.repos.push(repo);
+    const dir = path.join(c.scratch, `.fixture-${repo.name}`);
+    for (const [rel, text] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+      fs.writeFileSync(path.join(dir, rel), String(text));
+    }
+    for (const args of [['init', '-q', '-b', 'main'], ['add', '-A'], ['commit', '-q', '-m', 'rehearsal-product'], ['remote', 'add', 'origin', urlOf(c.state, repo)], ['push', '-q', '-u', 'origin', 'main']]) {
+      const r = c.io.run('git', ['-C', dir, ...args]);
+      if (r.status !== 0) return bad(`git ${args[0]} in the fixture of ${repo.name}: ${lastLine(r)}`);
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+    for (const t of tasks) {
+      const url = gh(c, ['issue', 'create', '--repo', `${c.state.owner}/${name}`, '--title', t.title, '--body-file', '-'], t.body);
+      const number = Number(/\/issues\/(\d+)\s*$/.exec(url.out.trim())?.[1]);
+      if (!number) return bad(`gh issue create in ${c.state.owner}/${name}: ${url.out}`);
+      repo.tasks.push({ number, touches: t.touches });
+    }
+    repo.rungs.create = { mark: MARK.ok, at: c.io.now().toISOString(), text: `made private, the fixture pushed, ${tasks.length} tasks filed` };
+    c.io.say(`${MARK.ok} ${c.state.owner}/${name}: ${repo.rungs.create.text}`);
+  }
+  return ok(`${free.length} repositories`);
+}
+
+/** @param {string} version */
+const filesOf = (version) => [...assetNames(version), ARTIFACT, SUMS];
+
+/** @param {string} file */
+const sha256 = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+
+/** #1813: N+1 is the candidate's commit; its checkout's uncommitted work is said, never taken in. @param {Ctx} c @param {string} candidate @param {string} head @returns {string | undefined} */
+function leftOut(c, candidate, head) {
+  const changes = c.io.run('git', ['-C', candidate, 'status', '--porcelain']).stdout.split('\n').filter(Boolean).length;
+  if (!changes) return undefined;
+  const said = `N+1 leaves out the ${changes} uncommitted change(s) in the candidate's checkout: it is built from its commit ${head} alone`;
+  c.io.say(`${MARK.warn} ${said}`);
+  return said;
+}
+
+/** Both released with their artifacts, which the updater, bootstrap and the marketplace read as the system's own. @param {Ctx} c @param {string} name @param {Versions} v @returns {Said} */
+function releases(c, name, { initial, target, candidate, source, walk = [] }) {
+  const dir = path.join(c.scratch, name);
+  const out = (/** @type {string} */ version) => path.join(c.scratch, `${name}.artifacts`, `v${version}`);
+  const cloned = c.io.run('git', ['clone', '-q', candidate, dir]);
+  if (cloned.status !== 0) return bad(`git clone of the candidate: ${lastLine(cloned)}`);
+  const head = c.io.run('git', ['-C', dir, 'rev-parse', '--short', 'HEAD']).stdout.trim();
+  const uncommitted = leftOut(c, candidate, head);
+  const to = target ?? versionAt(path.join(dir, 'VERSION'));
+  const from = initial ?? (to && newestBefore(c, source, to));
+  if (!to || !from || compareVersions(from, to) >= 0) return bad(`N and N+1 not read: N ${from ? `v${from}` : `no release of ${source} before the candidate`}, N+1 ${to ? `v${to}` : 'the candidate reads no VERSION'}; give --initial and --target, the target the later`);
+  if (walk.some((v) => compareVersions(v, to) >= 0)) return bad(`the bridge walk's v${walk.join(' and v')} is not below N+1, v${to}: give --walk below it`);
+  const olds = [...new Set([from, ...walk])];
+  const why = olds.reduce((/** @type {string | null} */ w, v) => w ?? previous(c, { version: v, source, dir, out: out(v) }), null) ?? candidateAt(c, { version: to, dir, out: out(to), head });
+  if (why) return bad(why);
+  const made = repoAct(c, 'create', name, "A Rational Trains rehearsal's own system releases: rehearsal.mjs --delete removes it");
+  if (made) return bad(made);
+  const full = `${c.state.owner}/${name}`;
+  c.state.system = { name, repo: full, dir, initial: from, target: to, commit: headOf(c.io, candidate), ...(walk.length ? { walk } : {}), uncommitted };
+  const notes = [...olds.map((v) => [v, v === from ? `N, ${source}'s own release` : `bridge walk's ${source} release`]), [to, `N+1, the candidate's ${head}`]];
+  const unpublished = publish(c, full, dir, notes, out);
+  if (unpublished) return bad(unpublished);
+  return ok(`${full}: v${from}, ${source}'s own release, its artifact verified, and v${to}, the candidate's ${head} built into one, both released with their artifacts${walk.length ? `, and the bridge walk's v${walk.join(' and v')}, each verified and released as N is` : ''}`);
+}
+
+/**
+ * Each tag pushed and released with its four files. @param {Ctx} c @param {string} full @param {string} dir @param {string[][]} notes each `[version, what]`
+ * @param {(version: string) => string} out @returns {string | null} why not
+ */
+function publish(c, full, dir, notes, out) {
+  for (const args of [['remote', 'set-url', 'origin', `https://github.com/${full}.git`], ['push', '-q', 'origin', 'HEAD:refs/heads/main', ...notes.map(([v]) => `refs/tags/v${v}`)]]) {
+    const r = c.io.run('git', ['-C', dir, ...args]);
+    if (r.status !== 0) return `git ${args[0]} of the rehearsal's releases: ${lastLine(r)}`;
+  }
+  for (const [version, what] of notes) {
+    const r = gh(c, ['release', 'create', `v${version}`, '--repo', full, '--verify-tag', '--title', `Rational Trains ${version}`, '--notes', `The rehearsal's ${what}.`, ...filesOf(version).map((f) => path.join(out(version), f))]);
+    if (!r.ok) return `gh release create v${version} in ${full}: ${r.out}`;
+  }
+  return null;
+}
+
+/** #1983: past it a listing may leave out the line before, so it is refused. */
+export const LISTED = 1000;
+
+/**
+ * The source's published versions, or why its listing is not read whole. @param {Ctx} c @param {string} source
+ * @returns {{ versions: string[], why?: undefined } | { versions?: undefined, why: string }}
+ */
+export function releasedIn(c, source) {
+  const listed = gh(c, ['release', 'list', '--repo', source, '--exclude-drafts', '--json', 'tagName', '--limit', String(LISTED)]);
+  const tags = listed.ok ? tried(() => JSON.parse(listed.out)) : null;
+  if (!Array.isArray(tags)) return { why: `gh release list --repo ${source}: ${listed.ok ? 'no list read' : listed.out}` };
+  if (tags.length >= LISTED) return { why: `gh release list --repo ${source} listed ${LISTED} releases, its limit: older ones are not read` };
+  return { versions: tags.map((/** @type {any} */ r) => TAG.exec(String(r?.tagName))?.[1]).filter((v) => v !== undefined) };
+}
+
+/** @param {Ctx} c @param {string} source @param {string} to @returns {string | null} */
+function newestBefore(c, source, to) {
+  return releasedIn(c, source).versions?.filter((v) => compareVersions(v, to) < 0).sort(compareVersions).at(-1) ?? null;
+}
+
+/**
+ * #1983: a release check's second path, the last release of the line before, verified and released beside N as N is; where it
+ * is N, or the target declares no range, only why no repository walks it is kept. @param {Ctx} c @param {string} source @param {Said} made
+ */
+function lineRelease(c, source, made) {
+  const sys = /** @type {import('./rehearsal.mjs').System} */ (c.state.system);
+  const listed = releasedIn(c, source);
+  if (listed.why) return bad(`the last of the line before is not read: ${listed.why}`);
+  const line = (sys.line = lineOf(listed.versions, sys.initial, sys.target));
+  if (!line.from) return made;
+  const out = path.join(c.scratch, `${sys.name}.artifacts`, `v${line.from}`);
+  const why = sys.walk?.includes(line.from) ? null : (previous(c, { version: line.from, source, dir: sys.dir, out }) ?? publish(c, sys.repo, sys.dir, [[line.from, `previous line's last, ${source}'s own release`]], () => out));
+  return why ? bad(why) : ok(`${made.text}, and v${line.from}, the last of the line before, verified and released as N is (#1983)`);
+}
+
+/** N and N+1, and in a release check the line's last beside them. @param {Ctx} c @param {string} name @param {Versions} v */
+function systemOf(c, name, v) {
+  const made = releases(c, name, v);
+  return made.mark === MARK.ok && v.line ? lineRelease(c, v.source, made) : made;
+}
+
+/**
+ * #1983: the second path #1982's range promises into `to`, from the last release of the line before, or why no repository
+ * walks it. @param {string[]} listed @param {string} from N @param {string} to @returns {import('./rehearsal.mjs').Line}
+ */
+export function lineOf(listed, from, to) {
+  const range = supportedRange(to, listed);
+  if (!range) return { why: `v${to} declares no supported range (#1982)` };
+  if (!range.last) return { why: `no release of ${range.prior ?? 'the line before'} is known` };
+  return range.last === from ? { same: true, why: `the release before is the last of ${range.prior}: its update is this path too` } : { from: range.last };
+}
+
+/** N: verified, downloaded as verified, its commit in the candidate's history. @param {Ctx} c @param {{ version: string, source: string, dir: string, out: string }} o @returns {string | null} why not */
+function previous(c, { version, source, dir, out }) {
+  const tag = `v${version}`;
+  const verified = runTool(c, systemRoot(), 'train/release-artifact.mjs', ['--verify', '--tag', tag, '--repo', source], {});
+  const digest = /digest sha256:([0-9a-f]{64})/.exec(verified.stdout)?.[1];
+  if (verified.status !== 0 || !digest) return `${tag} of ${source}: its published artifact does not verify (${lastLine(verified)}); N is the system's own release, never a relabelled candidate`;
+  fs.mkdirSync(out, { recursive: true });
+  const got = gh(c, ['release', 'download', tag, '--repo', source, '--dir', out, ...filesOf(version).flatMap((f) => ['--pattern', f])]);
+  if (!got.ok) return `gh release download ${tag} of ${source}: ${got.out}`;
+  const sums = sumsOf(tried(() => fs.readFileSync(path.join(out, SUMS), 'utf8')) ?? '');
+  const off = filesOf(version).filter((f) => f !== SUMS && (tried(() => sha256(path.join(out, f))) !== sums.get(f) || (f === ARTIFACT && sums.get(f) !== digest)));
+  if (off.length) return `${tag} of ${source}, as downloaded, is not the artifact the verify read: ${off.join(', ')}`;
+  const fetched = c.io.run('git', ['-C', dir, 'fetch', '-q', '--no-tags', releaseRepo(source), `+refs/tags/${tag}:refs/tags/${tag}`]);
+  if (fetched.status !== 0) return `git fetch ${tag} of ${source}: ${lastLine(fetched)}`;
+  const commit = c.io.run('git', ['-C', dir, 'rev-parse', `${tag}^{commit}`]).stdout.trim();
+  const ours = commit === readJson(path.join(out, ARTIFACT), {})?.commit && c.io.run('git', ['-C', dir, 'merge-base', '--is-ancestor', commit, 'HEAD']).status === 0;
+  return ours ? null : `a relabelled N is refused: ${tag}'s commit ${commit.slice(0, 12) || 'unread'} is not its artifact's, or not in the candidate's history`;
+}
+
+/** N+1: at its own version, else after one commit that gives it one. @param {Ctx} c @param {{ version: string, dir: string, out: string, head: string }} o @returns {string | null} why not */
+function candidateAt(c, { version, dir, out, head }) {
+  const git = (/** @type {string[]} */ args) => c.io.run('git', ['-C', dir, ...args]);
+  const steps = [['tag', '-f', '-a', `v${version}`, '-m', `v${version}`]];
+  if (versionAt(path.join(dir, 'VERSION')) !== version) {
+    fs.writeFileSync(path.join(dir, 'VERSION'), `${version}\n`);
+    const manifest = path.join(dir, MANIFEST);
+    fs.writeFileSync(manifest, `${JSON.stringify({ ...JSON.parse(fs.readFileSync(manifest, 'utf8')), version }, null, 2)}\n`);
+    const log = path.join(dir, 'CHANGELOG.md');
+    const text = fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '# Changelog\n';
+    const at = text.search(/^## /m);
+    const entry = `## ${version} — ${c.state.date}\n\n- **The rehearsal's N+1**, the candidate's ${head} (#957).\n\n`;
+    fs.writeFileSync(log, at < 0 ? `${text.trimEnd()}\n\n${entry}` : `${text.slice(0, at)}${entry}${text.slice(at)}`);
+    steps.unshift(['add', '--', 'VERSION', MANIFEST, 'CHANGELOG.md'], ['commit', '-q', '-m', `v${version}: the rehearsal's candidate`]);
+  }
+  for (const args of steps) {
+    const r = git(args);
+    if (r.status !== 0) return `git ${args[0]} of the candidate's v${version}: ${lastLine(r)}`;
+  }
+  const built = runTool(c, systemRoot(), 'train/release-artifact.mjs', ['--build', '--tag', `v${version}`, '--out', out, '--from', dir], {});
+  return built.status === 0 ? null : `release-artifact.mjs --build v${version} of the candidate: ${lastLine(built)}`;
+}

@@ -1,0 +1,27 @@
+{
+  "contract": 1,
+  "kind": "declaration",
+  "seam": "runner",
+  "adapter": {
+    "id": "python-image",
+    "version": "1.0.0"
+  },
+  "invoke": {
+    "profile": "command",
+    "argv": [
+      "node",
+      "../adapter.mjs",
+      "./result.json"
+    ]
+  },
+  "enforcement": "enforce",
+  "spec": {
+    "profile": "image",
+    "dockerfile": "Dockerfile",
+    "install": "uv sync --frozen",
+    "inputs": [
+      "pyproject.toml",
+      "uv.lock"
+    ]
+  }
+}

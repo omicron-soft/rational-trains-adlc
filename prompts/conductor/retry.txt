@@ -1,0 +1,8 @@
+Your doorbell rang, #{{n}} (#1733): the train dispatcher sees that the last call in your pane was refused by auto mode's classifier with no reason given, and that your pane has been silent since.
+{{rings}}
+A classifier refusal that states no reason, of a step this train grants (the release, the queue, a merge, a gate), is not a block (#1569): run the identical command again.
+- First arm the doorbell again, with run_in_background, and keep it armed until #{{n}} reads arrived: {{again}}
+- If that command has gone through since it was refused, do not run it again: say so in one line on #{{n}} and go on.
+- Otherwise write one line on #{{n}} for the attempt first, and only then run the identical command again, as the last call of your turn. A variant or a wrapper of the command is never a retry.
+- If it is refused again, end your turn there, with no call after it: the dispatcher reads only the last call in your pane, so a refusal left last rings again, is counted, and reaches the push to the owner; a call after it ends the count.
+- If the step is not one this train grants, or the refusal you see states a reason, it stays a block: say so on #{{n}} and go on with the train.

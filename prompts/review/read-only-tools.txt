@@ -1,0 +1,3 @@
+<tools>
+You can only read and search files. There is no shell and no way to write: do not try to run commands, tests or builds, or to edit files. Judge from the source you read.
+</tools>

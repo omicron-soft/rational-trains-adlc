@@ -1,0 +1,661 @@
+// @ts-check
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { config } from '../../lib/config.mjs';
+import { tailOf } from '../../lib/files.mjs';
+import { googleCloudOff, loadSettings, primaryCheckout } from '../../lib/settings.mjs';
+import { dispatcherSystems } from '../../lib/skill-pointers.mjs';
+import { productRoot, SYSTEM_FOLDER } from '../../lib/system-root.mjs';
+import { bqIso } from '../../lib/time.mjs';
+import { ofRepo, STALE_MS, syncedAt } from '../../quality/journal.mjs';
+import { journalFile } from '../../quality/sqlite-schema.mjs';
+import { onMac, readSchedule, taggedLines } from '../dispatch-cron.mjs';
+import { logOf, readRecord } from '../journal-pull-schedule.mjs';
+import { MARK, REVISION as RIDE_REVISION, WAIT } from '../ride-rungs.mjs';
+import { silence } from '../watchdog.mjs';
+import { BUSY, catchUp, waitsOf } from '../watch/rt-version.mjs';
+
+/** @typedef {Record<string, any>} Row */
+/** @typedef {{ id: string, signal: string, severity: 'red' | 'amber' | 'info', what: string, since: string | null, link: string | null, source: string }} Finding */
+/** @typedef {{ signal: string, ok: boolean | null, why: string, applies?: false, revision?: number, entities?: Record<string, boolean | null> }} Checked */
+/** @typedef {{ from: string, value?: any, why?: string | null, outside?: number[], cut?: boolean }} Read */
+/** @typedef {{ checked: Checked, findings: Finding[] }} Signal */
+/** @typedef {{ at: string, line: string }} Tick */
+
+const STALE_MIN = 30;
+/** DISPATCH_BUSY_PUSH_AFTER's default, where the settings cannot be read. */
+const BUSY_STREAK = 3;
+const TAIL_BYTES = 128 * 1024;
+/** #1829: DISPATCH_BUSY_PUSH_AFTER's 999 ticks of about 8 KiB each. */
+const MOST_TAIL_BYTES = 8 * 1024 * 1024;
+const STAMP = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) \| /;
+const HOUR = 3600e3;
+const DAY = 24 * HOUR;
+const LAST_CARS = 5;
+const JUMP = 2;
+const BEFORE = 7;
+const NIGHTLY_H = 26;
+const STOPPED_H = 3;
+const RIDES = 3;
+const PROBE_DAYS = 365;
+const NUMBER = /^-?\d+(\.\d+)?(e[+-]?\d+)?$/i;
+const RANK = Object.freeze({ red: 0, amber: 1, info: 2 });
+/** @type {Readonly<Record<string, number>>} each signal's evaluator revision (#1545), 1 where it names none */
+const REVISIONS = Object.freeze({ ride_check: RIDE_REVISION, activation_lock: 2, test_cost: 2, usage: 2 });
+/** Three failed 5-minute pulls, STALE_MS. */
+const PULL_STREAK = 3;
+const RUN_OK = /^OK {4}\d{4}-\d\d-\d\dT/m;
+const RUN_FAIL = /^FAIL {2}(?:(\d{4}-\d\d-\d\dT[\d:.]+Z) |this copy's deployment pulls |the journal's pull schedule: )/;
+const PULL_DETAIL = /^FAIL {2}(?:journal|table) /;
+
+/** @param {string} signal @param {string} why @returns {Signal} */
+const unread = (signal, why) => ({ checked: { signal, ok: null, why }, findings: [] });
+/** #1641: a cloud check a local journal (RT_GCP_PROJECT=none) never feeds is not this deployment's, not a failed read. @param {string} signal @param {string} why @param {{ pull?: Read }} o @returns {Signal} */
+const absent = (signal, why, o) => (o.pull?.value?.local === true ? { checked: { signal, ok: null, why: `${why} (a local deployment)`, applies: false }, findings: [] } : unread(signal, why));
+/** @param {string} signal @param {string} why @returns {Signal} */
+const quiet = (signal, why) => ({ checked: { signal, ok: true, why }, findings: [] });
+/** @param {string} signal @param {Omit<Finding, 'signal'>[]} found @returns {Signal} */
+const broken = (signal, found) => ({ checked: { signal, ok: false, why: found.map((f) => f.what).join('; ') }, findings: found.map((f) => ({ ...f, signal })) });
+
+/** @param {Row} h */
+const releaseOf = (h) => `v${h.version ?? '?'}${h.sha ? ` (${String(h.sha).slice(0, 8)})` : ''}`;
+
+/** @param {{ health: Read }} o @returns {Signal} */
+function deploymentHealth({ health }) {
+  const S = 'deployment_health';
+  if (health.why) return unread(S, health.why);
+  const h = health.value;
+  if (h == null) return unread(S, `no health check has run here: ${health.from} is not there`);
+  if (h.verdict === 'health_passed') return quiet(S, `the health check passed after ${releaseOf(h)}`);
+  const red = h.verdict === 'health_failed';
+  if (!red && h.verdict !== 'health_unknown') return unread(S, `${health.from} holds no verdict known here: ${JSON.stringify(h.verdict ?? null)}`);
+  const check = h.check ?? 'a check';
+  const what = red ? `the health check failed after ${releaseOf(h)}: ${check}` : `the health check could not tell after ${releaseOf(h)}: ${check} unknown`;
+  return broken(S, [{ id: `${S}:${h.sha ?? releaseOf(h)}:${h.verdict}`, severity: red ? 'red' : 'amber', what, since: h.at ?? null, link: health.from, source: health.from }]);
+}
+
+/** @param {Row} v */
+const mainOf = (v) => `main's ${v.main?.version ?? '?'} @${v.main?.sha ?? '?'}`;
+
+/** @param {Read} log */
+const logText = (log) => (log.why ? '' : String(log.value ?? ''));
+
+/** #1163: why main's other release waits, as the newest tick said it; '' for one release, or no why. @param {Row} v @param {Read} log @param {Row | null} lastTick */
+function waitingFor(v, log, lastTick) {
+  if (!v.main?.version || v.main.version === v.dispatcher.version) return '';
+  const why = waitsOf(ticksOf(logText(log), lastTick).at(-1)?.line ?? '');
+  return why ? ` (${v.main.version} waits: ${why})` : '';
+}
+
+/** @param {{ versions: Read, log: Read, lastTick: Row | null, now: Date }} o @returns {Signal} */
+function versionBehind({ versions, log, lastTick, now }) {
+  const S = 'version';
+  if (versions.why) return unread(S, versions.why);
+  const v = versions.value;
+  if (!v) return unread(S, 'the snapshot carries no versions: they could not be read where it was written');
+  const d = v.dispatcher;
+  if (!d?.installed) return unread(S, 'no dispatcher is installed here: no cron line names its checkout');
+  if (d.behind === 0) return quiet(S, `the dispatcher runs ${mainOf(v)}`);
+  if (d.behind == null) return unread(S, `the dispatcher's lag behind ${mainOf(v)} could not be counted`);
+  const wait = catchUp(v, lastTick?.at ?? null, now.getTime());
+  const what = `the dispatcher runs ${d.version ?? '?'}, ${d.behind} behind ${mainOf(v)}: ${wait ?? `a tick that could have caught it up did not${waitingFor(v, log, lastTick)}`}`;
+  return broken(S, [{ id: `${S}:${d.sha ?? v.main?.sha}`, severity: wait ? 'amber' : 'red', what, since: d.movedAt ?? null, link: null, source: versions.from }]);
+}
+
+/** @param {Row} beat @param {number} train @param {string} file @param {{ now: Date, clock: Row | null }} o @returns {Omit<Finding, 'signal'>[]} */
+function silent(beat, train, file, { now, clock }) {
+  const s = silence({ ...beat, train: beat.train ?? train, notifiedAt: null }, { now, staleMin: STALE_MIN, clock });
+  if (!s) return [];
+  const mayLive = s.sleptMinutes > 0 && s.minutes - s.sleptMinutes < STALE_MIN;
+  const repo = /^[\w.-]+\/[\w.-]+$/.test(String(beat.repo)) ? beat.repo : null;
+  return [{ id: `conductor:${train}:${beat.at}`, severity: mayLive ? 'amber' : 'red', what: s.message.replace(/^Watchdog: /, ''), since: String(beat.at), link: repo && `https://github.com/${repo}/issues/${train}`, source: file }];
+}
+
+/** @param {{ beats: Read, clock: Row | null, now: Date }} o @returns {Signal} */
+function conductor(o) {
+  const S = 'conductor';
+  if (o.beats.why) return unread(S, o.beats.why);
+  /** @type {{ file: string, train: number, beat: Row | null }[]} */
+  const list = o.beats.value;
+  const timed = (/** @type {Row | null} */ beat) => beat != null && Number.isFinite(Date.parse(beat.at));
+  const found = list.flatMap(({ file, train, beat }) => (beat && timed(beat) ? silent(beat, train, file, o) : []));
+  if (found.length) return broken(S, found);
+  const bad = list.filter((b) => !timed(b.beat)).map((b) => path.basename(b.file));
+  if (bad.length) return unread(S, `${bad.join(', ')} cannot be read as a heartbeat with its time`);
+  return quiet(S, list.length ? `each conductor with cars in progress beat within ${STALE_MIN} min` : `no heartbeat in ${o.beats.from}: no conductor runs`);
+}
+
+/** The log's ticks, then the snapshot's last tick when it is newer. @param {string} text @param {Row | null} lastTick @returns {Tick[]} */
+function ticksOf(text, lastTick) {
+  const ticks = text.split('\n').flatMap((line) => {
+    const m = STAMP.exec(line);
+    return m ? [{ at: m[1], line }] : [];
+  });
+  const newest = ticks.length ? Date.parse(ticks[ticks.length - 1].at) : -Infinity;
+  // The log's stamp is cut to the second, the snapshot's keeps its milliseconds: one tick, not two.
+  const at = Math.floor(Date.parse(lastTick?.at) / 1000) * 1000;
+  return lastTick && at > newest ? [...ticks, { at: String(lastTick.at), line: String(lastTick.line ?? '') }] : ticks;
+}
+
+/** @param {Tick[]} ticks */
+function streakOf(ticks) {
+  let n = 0;
+  while (n < ticks.length && BUSY.test(ticks[ticks.length - 1 - n].line)) n += 1;
+  return n;
+}
+
+/**
+ * The log's tail, read further back until the newest streak of lost locks starts in it, so the streak's count and first tick
+ * are whole; `cut`: older ticks went unread. @param {string} file @returns {{ text: string, cut: boolean }}
+ */
+function busyTail(file) {
+  const size = fs.statSync(file).size;
+  for (let bytes = TAIL_BYTES; ; bytes *= 2) {
+    const text = tailOf(file, bytes);
+    const ticks = ticksOf(text, null);
+    if (bytes >= size || streakOf(ticks) < ticks.length || bytes >= MOST_TAIL_BYTES) return { text, cut: bytes < size };
+  }
+}
+
+/** The id is the streak's first tick, so a holder named otherwise tick by tick is one incident. @param {{ log: Read, lastTick: Row | null, busyTicks?: number | null }} o @returns {Signal} */
+function activationLock({ log, lastTick, busyTicks }) {
+  const S = 'activation_lock';
+  const most = busyTicks ?? BUSY_STREAK;
+  const ticks = ticksOf(logText(log), lastTick);
+  const n = streakOf(ticks);
+  if (log.why) return unread(S, `${log.why}; the snapshot's last tick ${ticks.length ? `${n ? 'lost' : 'did not lose'} the lock` : 'is not there either'}`);
+  if (!ticks.length) return unread(S, `${log.from} holds no tick yet`);
+  const cut = n === ticks.length && !!log.cut;
+  if (n < most && cut) return unread(S, `the ${n} tick(s) read from ${log.from} all lost the activation lock, and the older ones were not read: too few to judge against ${most}`);
+  if (n < most) return quiet(S, `${n} tick(s) in a row lost the activation lock, under ${most}`);
+  const since = ticks[ticks.length - n].at;
+  const held = /^activation\.lock, (held by .+)$/.exec(waitsOf(ticks[ticks.length - 1].line) ?? '')?.[1];
+  // #1829: a streak older than the read keeps one id while it lasts; its first read tick moves with every tick.
+  const id = cut ? `${S}:before-the-read` : `${S}:${since}`;
+  return broken(S, [{ id, severity: 'red', what: `${cut ? `${n} or more` : n} ticks in a row lost the machine's activation lock (activation.lock) since ${cut ? `before ${since}` : since}${held ? `, the last ${held}` : ''}: a new release waits unseen (#1163)`, since, link: log.from, source: log.from }]);
+}
+
+/** @param {{ paused: Read }} o @returns {Signal} */
+function pause({ paused }) {
+  const S = 'paused';
+  if (paused.why) return unread(S, paused.why);
+  if (paused.value == null) return quiet(S, 'the dispatcher is not paused');
+  const p = paused.value.json ?? { reason: 'its file is not JSON, and its being there is the pause' };
+  const hold = p.owner === 'health';
+  const why = p.reason ? `: ${p.reason}` : '';
+  const what = hold ? `the health check holds the dispatcher${why}; no train starts until a check passes` : `the dispatcher is paused by its owner${why}; no train starts until dispatch.sh --resume`;
+  const since = p.at ?? paused.value.at;
+  return broken(S, [{ id: `${S}:${p.token ?? since}`, severity: hold ? 'red' : 'amber', what, since, link: paused.from, source: paused.from }]);
+}
+
+/** @param {{ journal: Read, lastGood: string | null }} o @returns {Signal} */
+function journalSignal({ journal, lastGood }) {
+  const S = 'journal';
+  if (!journal.why) return quiet(S, `${journal.from} answered`);
+  return broken(S, [{ id: `${S}:${lastGood ?? '?'}`, severity: 'red', what: `the journal cannot be read: ${journal.why}`, since: lastGood, link: null, source: journal.from }]);
+}
+
+/** @param {unknown} at */
+const msOf = (at) => (at == null ? NaN : Date.parse(String(at)));
+/** @param {string | null} repo @param {'pull' | 'issues'} kind @param {unknown} n */
+const linkOf = (repo, kind, n) => (repo && n != null ? `https://github.com/${repo}/${kind}/${n}` : null);
+/** Rows newest first: the oldest of the unbroken run of `bad` rows that starts at `from`. @param {Row[]} rows @param {number} from @param {(r: Row) => boolean} bad */
+function streakStart(rows, from, bad) {
+  let i = from;
+  while (i + 1 < rows.length && bad(rows[i + 1])) i += 1;
+  return rows[i];
+}
+/** In first-seen order. @param {Row[]} rows @param {(r: Row) => string} key @returns {Map<string, Row[]>} */
+function groupBy(rows, key) {
+  const m = new Map();
+  for (const r of rows) m.set(key(r), [...(m.get(key(r)) ?? []), r]);
+  return m;
+}
+/** @param {number[]} xs */
+function medianOf(xs) {
+  const s = [...xs].sort((a, b) => a - b);
+  const m = s.length >> 1;
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+const usd = (/** @type {number} */ n) => `$${n.toFixed(2)}`;
+
+/** A car is its PR's newest run. @param {{ reviewers: Read, repo: string | null }} o @returns {Signal} */
+function reviewerFailures({ reviewers, repo }) {
+  const S = 'reviewers';
+  if (reviewers.why) return unread(S, reviewers.why);
+  const found = [...groupBy(reviewers.value, (r) => String(r.reviewer_key))].flatMap(([who, runs]) => {
+    const all = [...groupBy(runs, (r) => String(r.pr)).values()].map((prs) => prs[0]);
+    const cars = all.slice(0, LAST_CARS);
+    const failed = cars.filter((c) => c.failed);
+    if (failed.length < 2 || failed.length * 2 <= cars.length) return [];
+    const first = streakStart(all, all.indexOf(failed[0]), (c) => Boolean(c.failed));
+    const kinds = [...groupBy(failed, (c) => String(c.failed))].map(([kind, l]) => `${l.length} ${kind}`).join(', ');
+    return [{ id: `${S}:${who}:${first.pr}`, severity: /** @type {const} */ ('amber'), what: `${who} failed on ${failed.length} of its last ${cars.length} cars (${kinds}), since PR #${first.pr}`, since: first.landed_at, link: linkOf(repo, 'pull', failed[0].pr), source: reviewers.from }];
+  });
+  return found.length ? broken(S, found) : quiet(S, reviewers.value.length ? `no reviewer failed on most of its last ${LAST_CARS} cars` : 'no car was reviewed in the last 30 days');
+}
+
+/** @param {{ costs: Read, now: Date, pull?: Read }} o @returns {Signal} */
+function testCost({ costs, now, pull }) {
+  const S = 'test_cost';
+  if (costs.why) return unread(S, costs.why);
+  // #1330: a day with a run left unpriced that the price repair would price sums less than it cost: neither judged nor in a median.
+  const days = costs.value.filter((/** @type {Row} */ d) => Number.isFinite(d.cost_usd) && !(Number(d.unpriced) > 0));
+  const recent = new Date(now.getTime() - BEFORE * DAY).toISOString().slice(0, 10);
+  const judged = days.map((/** @type {Row} */ d, /** @type {number} */ i) => ({ ...d, median: medianOf(days.slice(i - BEFORE, i).map((/** @type {Row} */ x) => x.cost_usd)) })).filter((d, i) => i >= BEFORE && String(d.day) >= recent);
+  if (!judged.length) return absent(S, `no day of the last ${BEFORE} in ${costs.from} has ${BEFORE} days with priced runs before it`, { pull });
+  const jumps = judged.filter((d) => d.median > 0 && d.cost_usd >= JUMP * d.median);
+  const left = costs.value.length - days.length;
+  if (!jumps.length) return quiet(S, `no day of the last ${BEFORE} cost ${JUMP}× the median of the ${BEFORE} days with runs before it${left ? `; ${left} day(s) with an unpriced run left out` : ''}`);
+  const [d] = jumps;
+  const more = jumps.length > 1 ? `; ${jumps.length - 1} more day(s) since` : '';
+  return broken(S, [{ id: `${S}:${d.day}`, severity: 'amber', what: `the cloud test cost jumped on ${d.day}: ${usd(d.cost_usd)} against a median of ${usd(d.median)} over the ${BEFORE} days with runs before it (${(d.cost_usd / d.median).toFixed(1)}×)${more}`, since: String(d.day), link: null, source: costs.from }]);
+}
+
+/**
+ * Hours with no nightly build before it is missing: 26 on a daily cron, a day more for each day the cron skips; 26 for a cron not read by its weekdays.
+ * @param {unknown} cron RT_NIGHTLY_CRON
+ */
+export function nightlyLimit(cron) {
+  const f = String(cron ?? '').trim().split(/\s+/);
+  if (f.length !== 5 || f[2] !== '*' || f[3] !== '*') return NIGHTLY_H;
+  const days = new Set();
+  for (const part of f[4].split(',')) {
+    const m = /^(?:\*|(\d)(?:-(\d))?)(?:\/(\d))?$/.exec(part);
+    if (!m) return NIGHTLY_H;
+    const lo = m[1] == null ? 0 : Number(m[1]);
+    const hi = m[2] != null ? Number(m[2]) : m[1] == null || m[3] != null ? 6 : lo;
+    for (let d = lo; d <= hi; d += Number(m[3] ?? 1) || 1) days.add(d % 7);
+  }
+  const list = [...days].sort((a, b) => a - b);
+  if (!list.length) return NIGHTLY_H;
+  return NIGHTLY_H + 24 * (Math.max(...list.map((d, i) => ((list[(i + 1) % list.length] - d + 6) % 7) + 1)) - 1);
+}
+
+/** @param {{ nightly: Read, nightlyH?: number, now: Date, pull?: Read }} o @returns {Signal} */
+function nightlyCoverage({ nightly, nightlyH = NIGHTLY_H, now, pull }) {
+  const S = 'nightly_coverage';
+  if (nightly.why) return unread(S, nightly.why);
+  const [last] = nightly.value;
+  if (!last) return absent(S, `no coverage-daily build is in ${nightly.from}: no nightly coverage build runs here`, { pull });
+  const red = (/** @type {Row} */ r) => r.verdict === 'FAILED';
+  const hours = Math.floor((now.getTime() - msOf(last.started_at)) / HOUR);
+  /** @type {Omit<Finding, 'signal'>[]} */
+  const found = [];
+  if (red(last)) {
+    const first = streakStart(nightly.value, 0, red);
+    found.push({ id: `${S}:red:${first.run_id}`, severity: 'red', what: `the nightly coverage build is red: ${last.run_id} FAILED${first === last ? '' : `, red since ${first.run_id}`}`, since: first.started_at, link: last.report_url ?? null, source: nightly.from });
+  }
+  if (hours >= nightlyH) found.push({ id: `${S}:missing:${last.run_id}`, severity: 'red', what: `no nightly coverage build for ${hours} h, over ${nightlyH}: the newest is ${last.run_id} (a build that dies before its tests writes no row)`, since: last.started_at, link: null, source: nightly.from });
+  return found.length ? broken(S, found) : quiet(S, `the newest nightly coverage build, ${last.run_id}, passed ${hours} h ago`);
+}
+
+/**
+ * The 5-hour window resets within hours (amber), the weekly one in days (red); the 5-hour reserve is the gate's, 5 more per running lane.
+ * @param {{ usage: Read, reserves: { fiveHour: number, weekly: number } | null, lanes?: number | null, now: Date }} o @returns {Signal}
+ */
+function usageWindows({ usage, reserves: base, lanes, now }) {
+  const S = 'usage';
+  if (usage.why) return unread(S, usage.why);
+  if (!base) return unread(S, "the gate's reserves could not be read from the settings");
+  if (!usage.value.length) return unread(S, `no usage read in ${usage.from} over the last 8 days`);
+  const reserves = { ...base, fiveHour: base.fiveHour + 5 * (lanes ?? 0) };
+  const windows = /** @type {const} */ ([['five_hour', '5-hour', reserves.fiveHour, 'amber'], ['weekly', 'weekly', reserves.weekly, 'red']]);
+  const accounts = groupBy(usage.value, (r) => String(r.account ?? 'main'));
+  const blind = [...accounts].filter(([, reads]) => reads[0].usage_from === 'unreadable').map(([account]) => account);
+  const found = [...accounts].flatMap(([account, reads]) =>
+    windows.flatMap(([w, label, reserve, severity]) => {
+      const [left, resets] = [`${w}_left_pct`, `${w}_resets_at`];
+      const under = (/** @type {Row} */ r) => r[left] < reserve;
+      const read = reads.filter((r) => Number.isFinite(r[left]));
+      if (!reserve || !read.length || !under(read[0]) || msOf(read[0][resets]) <= now.getTime()) return [];
+      const first = streakStart(read, 0, under);
+      return [{ id: `${S}:${account}:${w}:${read[0][resets] ?? first.reading_at}`, severity, what: `${account}'s ${label} window has ${Number(read[0][left]).toFixed(1)}% left, under its ${reserve}% reserve, until it resets at ${read[0][resets] ?? 'a time the endpoint did not give'}: the gate holds every car`, since: first.reading_at ?? first.recorded_at, link: null, source: usage.from }];
+    }),
+  );
+  if (found.length) return broken(S, found);
+  if (blind.length) return unread(S, `the newest usage reading of ${blind.join(', ')} in ${usage.from} is unreadable: its windows are not known`);
+  return quiet(S, `each account's newest reading is above its reserves (5-hour ${reserves.fiveHour}%${lanes ? ` with ${lanes} lane(s) running` : ''}, weekly ${reserves.weekly}%)`);
+}
+
+/** @param {{ trains: Read, newest: Read, now: Date }} o @returns {Signal} */
+function journalRows({ trains, newest, now }) {
+  const S = 'journal_rows';
+  if (trains.why) return unread(S, trains.why);
+  const running = trains.value.filter((/** @type {Row} */ t) => t.state === 'running');
+  if (!running.length) return quiet(S, 'no train runs: no row is owed');
+  if (newest.why) return unread(S, newest.why);
+  const names = running.map((/** @type {Row} */ t) => `#${t.train_issue}`).join(', ');
+  const last = Math.max(...newest.value.map((/** @type {Row} */ r) => msOf(r.newest)).filter(Number.isFinite));
+  const from = Math.max(last, Math.min(...running.map((/** @type {Row} */ t) => msOf(t.state_at)).filter(Number.isFinite)));
+  const hours = Math.floor((now.getTime() - from) / HOUR);
+  if (!(hours >= STOPPED_H)) return quiet(S, `a car_events, gate_runs or train_events row within ${STOPPED_H} h while ${names} runs`);
+  const since = new Date(from).toISOString();
+  return broken(S, [{ id: `${S}:${since}`, severity: 'red', what: `no car_events, gate_runs or train_events row for ${hours} h while ${names} runs: the journal's writers may have stopped`, since, link: null, source: newest.from }]);
+}
+
+/** #1377: an outage pushed down before the day's runs keeps its start. @param {{ probes: Read, now: Date }} o @returns {Signal} */
+function probeDown({ probes, now }) {
+  const S = 'probe';
+  if (probes.why) return unread(S, probes.why);
+  const targets = new Map([...groupBy(probes.value, (r) => String(r.target))].filter(([, runs]) => msOf(runs[0].recorded_at) >= now.getTime() - DAY));
+  if (!targets.size) return unread(S, `no probe run in ${probes.from} over the last day: no target is probed here`);
+  const down = (/** @type {Row} */ r) => !(r.ok === true || r.ok === 'true' || r.ok === 1);
+  const found = [...targets].flatMap(([target, runs]) => {
+    if (!down(runs[0])) return [];
+    const first = streakStart(runs, 0, down);
+    const since = runs.slice(0, runs.indexOf(first) + 1).find((r) => r.since)?.since ?? first.recorded_at;
+    return [{ id: `${S}:${target}:${since}`, severity: /** @type {const} */ ('red'), what: `${target} is down: ${runs[0].reason ?? 'not ok'}`, since, link: null, source: probes.from }];
+  });
+  return found.length ? broken(S, found) : quiet(S, `each of ${targets.size} target(s) answered its newest probe`);
+}
+
+/**
+ * #1545: `entities` names each running or arrived train, true with no ❌, null not read (outside the newest RIDES too);
+ * a train it does not name is neither any more.
+ * @param {{ rides: Read }} o @returns {Signal}
+ */
+function rideChecks({ rides }) {
+  const s = rideVerdict({ rides });
+  if (rides.why) return s;
+  const of = (/** @type {Row} */ r) => (r.why ? null : !(r.rungs ?? []).some((/** @type {Row} */ l) => l.mark === MARK.bad));
+  const entities = Object.fromEntries([...(rides.outside ?? []).map((n) => [String(n), null]), ...rides.value.map((/** @type {Row} */ r) => [String(r.train), of(r)])]);
+  return { ...s, checked: { ...s.checked, entities } };
+}
+
+/** @param {{ rides: Read }} o @returns {Signal} */
+function rideVerdict({ rides }) {
+  const S = 'ride_check';
+  if (rides.why) return unread(S, rides.why);
+  /** @type {Row[]} */
+  const list = rides.value;
+  if (!list.length) return quiet(S, 'no arrived train waits for its close');
+  const found = list.flatMap((r) => rideFinding(S, r));
+  if (found.some((f) => f.severity === 'red')) return broken(S, found);
+  const blind = list.filter((r) => r.why);
+  const info = found.map((f) => ({ ...f, signal: S }));
+  if (blind.length) return { ...unread(S, blind.map((r) => `#${r.train}: ${r.why}`).join('; ')), findings: info };
+  // An info is no failure: the check passes, so a told red of another train clears beside it (#1478).
+  return { ...quiet(S, `no ${MARK.bad} in the ride check of ${list.map((r) => `#${r.train}`).join(', ')}, arrived and not closed${info.length ? `; ${info.length} waiting for its close` : ''}`), findings: info };
+}
+
+/** A ❌ is red; else the ⏳ rungs, never ⚪, are one info (#1478). @param {string} S @param {Row} r @returns {Omit<Finding, 'signal'>[]} */
+function rideFinding(S, r) {
+  const of = (/** @type {string} */ mark) => (r.rungs ?? []).filter((/** @type {Row} */ l) => l.mark === mark);
+  const lines = (/** @type {Row[]} */ ls) => ls.map((l) => `${l.mark} ${l.rung}: ${l.text}`).join('; ');
+  const [bad, waiting] = [of(MARK.bad), of(WAIT)];
+  const at = { since: r.state_at ?? null, link: r.link, source: r.from };
+  if (bad.length) return [{ id: `${S}:${r.train}:${[...new Set(bad.map((l) => l.rung))].join('+')}`, severity: 'red', what: `train #${r.train}'s ride check: ${lines(bad)}`, ...at }];
+  return waiting.length ? [{ id: `${S}:${r.train}:arrived`, severity: 'info', what: `train #${r.train} arrived, not closed: ${lines(waiting)}`, ...at }] : [];
+}
+
+/** @typedef {{ at: string | null, line: string }} Run */
+
+/** The run-closing lines since the last OK one: HEAL, SKIP and a run's own FAIL lines are no run (#1487). @param {string} text */
+function pullRuns(text) {
+  /** @type {Run[]} */
+  let fails = [];
+  /** @type {string | null} */
+  let lastOk = null;
+  /** @type {string | null} */
+  let detail = null;
+  for (const line of text.split('\n')) {
+    if (RUN_OK.test(line)) [fails, lastOk, detail] = [[], line.split(/\s+/)[1], null];
+    else if (PULL_DETAIL.test(line)) detail = line;
+    else {
+      const m = RUN_FAIL.exec(line);
+      if (m) fails.push({ at: m[1] ?? null, line });
+    }
+  }
+  return { fails, lastOk, detail: detail ?? fails.at(-1)?.line ?? null };
+}
+
+/** Named by what began it, a failure or the copy going stale, until a pull advances the copy. @param {ReturnType<typeof pullRuns>} runs @param {{ synced: string | null, staleAt: number }} copy */
+function pullIncident(runs, { synced, staleAt }) {
+  const [first] = runs.fails;
+  if (first && (first.at == null || msOf(first.at) < staleAt)) return { id: `journal_pull:${first.at ?? `legacy:${runs.lastOk ?? 'start'}`}`, since: first.at };
+  return { id: `journal_pull:stale:${synced ?? 'never'}`, since: synced };
+}
+
+/** @param {{ pull: Read, now: Date }} o @returns {Signal} */
+function journalPull({ pull, now }) {
+  const S = 'journal_pull';
+  if (pull.why) return unread(S, pull.why);
+  const p = pull.value;
+  if (p.local) return quiet(S, 'the journal is local here (RT_GCP_PROJECT=none): nothing is pulled');
+  if (!p.record) return quiet(S, 'no journal pull is installed here');
+  const runs = pullRuns(p.text);
+  const n = runs.fails.length;
+  const staleAt = msOf(p.synced ?? p.installedAt) + STALE_MS;
+  const stale = !(now.getTime() < staleAt);
+  const copy = p.synced ? `the copy last advanced at ${p.synced}` : `the copy has not been synced since the pull's install at ${p.installedAt}`;
+  if (n < PULL_STREAK && !stale) return quiet(S, `${n} failed pull(s) in a row, under ${PULL_STREAK}; ${copy}`);
+  const { id, since } = pullIncident(runs, { synced: p.synced, staleAt });
+  const failing = `the journal's pull failed ${n} times in a row since ${runs.fails[0]?.at ?? 'a time its log does not say'}: ${runs.detail}`;
+  const unmoved = `no pull has advanced the journal's copy in over ${STALE_MS / 60_000} min: ${copy}${n ? `; the last ${n} pull(s) failed: ${runs.detail}` : ''}`;
+  return broken(S, [{ id, severity: 'amber', what: n >= PULL_STREAK ? `${failing}${stale ? `; ${copy}` : ''}` : unmoved, since, link: pull.from, source: pull.from }]);
+}
+
+/** #2094: a schedule line whose dispatch.sh is gone fails every tick, and says so nowhere else. @param {{ schedule?: Read }} o @returns {Signal} */
+function dispatcherSchedule({ schedule }) {
+  const S = 'dispatcher_schedule';
+  if (!schedule) return unread(S, 'the schedule was not read');
+  if (schedule.why) return unread(S, schedule.why);
+  const { scripts, primary } = schedule.value;
+  if (!scripts.length) return quiet(S, `no dispatcher line of this deployment in ${schedule.from}: the deployment check says so`);
+  const gone = scripts.filter((/** @type {{ file: string, there: boolean }} */ s) => !s.there);
+  if (!gone.length) return quiet(S, `the schedule runs ${scripts.map((/** @type {{ file: string }} */ s) => s.file).join(', ')}, which is there`);
+  const cure = (/** @type {string} */ file) => path.join(primary, path.basename(path.resolve(file, '..', '..')) === SYSTEM_FOLDER ? SYSTEM_FOLDER : '', 'train', 'dispatch.sh');
+  return broken(S, gone.map((/** @type {{ file: string }} */ s) => ({ id: `${S}:${s.file}`, severity: 'red', what: `the dispatcher's schedule runs ${s.file}, which is not there: every tick fails. Run ${cure(s.file)} --install, in manual mode`, since: null, link: null, source: schedule.from })));
+}
+
+/** @param {Finding} f */
+const timeOf = (f) => (f.since && Number.isFinite(Date.parse(f.since)) ? Date.parse(f.since) : Infinity);
+
+/** @typedef {{ reviewers: Read, costs: Read, nightly: Read, usage: Read, trains: Read, newest: Read, probes: Read, rides: Read, reserves: { fiveHour: number, weekly: number } | null, nightlyH?: number, repo: string | null, freshness?: Row | null }} JournalReads */
+
+/**
+ * Pure: a source not read is `ok: null` with its reason, never a pass.
+ * @param {{ now: Date, clock: Row | null, health: Read, versions: Read, lastTick: Row | null, beats: Read, log: Read, paused: Read, journal: Read, pull: Read, lastGood: string | null, busyTicks?: number | null, lanes?: number | null, schedule?: Read } & JournalReads} o
+ */
+export function healthOf(o) {
+  const signals = [deploymentHealth(o), versionBehind(o), conductor(o), activationLock(o), pause(o), journalSignal(o), journalPull(o), reviewerFailures(o), testCost(o), nightlyCoverage(o), usageWindows(o), journalRows(o), probeDown(o), rideChecks(o), dispatcherSchedule(o)];
+  const findings = signals.flatMap((s) => s.findings).sort((a, b) => RANK[a.severity] - RANK[b.severity] || timeOf(a) - timeOf(b));
+  return { findings, checked: signals.map((s) => ({ ...s.checked, revision: REVISIONS[s.checked.signal] ?? 1 })) };
+}
+
+/** @param {Row | null} raw @param {string} file @param {string | null} why */
+export function snapshotReads(raw, file, why) {
+  const status = raw?.status;
+  return {
+    versions: status ? { from: `${file} (status.deployment.versions)`, value: status.deployment?.versions ?? null } : { from: file, why: why ?? `${file} cannot be read` },
+    lastTick: raw?.last_tick ?? null,
+    lastGood: status?.sources?.journal?.read_at ?? null,
+    lanes: Number.isInteger(status?.machine?.reserves?.lanes) ? status.machine.reserves.lanes : null,
+  };
+}
+
+/** @param {unknown} error */
+const whyOf = (error) => String(/** @type {Error} */ (error)?.message ?? error).split('\n')[0];
+
+/** ENOENT is a value of null, not a failure. @param {() => string} where @param {(file: string) => any} read @returns {Read} */
+function readOr(where, read) {
+  let from = '?';
+  try {
+    from = where();
+    return { from, value: read(from), why: null };
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return { from, value: null, why: null };
+    return { from, why: `${from} cannot be read: ${whyOf(error)}` };
+  }
+}
+
+/** @param {string} file */
+const jsonOrNull = (file) => {
+  const text = fs.readFileSync(file, 'utf8');
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+};
+
+/** @param {string} file */
+const jsonOf = (file) => {
+  const value = jsonOrNull(file);
+  if (value == null) throw new Error('not JSON');
+  return value;
+};
+
+/** @param {string} dir @param {number | null} train */
+const beatsIn = (dir, train) =>
+  fs.readdirSync(dir).flatMap((name) => {
+    const m = /^heartbeat-(\d+)\.json$/.exec(name);
+    if (!m || (train != null && Number(m[1]) !== train)) return [];
+    const file = path.join(dir, name);
+    return [{ file, train: Number(m[1]), beat: readOr(() => file, jsonOrNull).value ?? null }];
+  });
+
+/**
+ * This deployment's journal pull from its files alone (#1487): its record, its log back to the last OK run, the copy's
+ * `_synced`; so it reads when the journal is what broke.
+ * @param {{ stateDir: () => string, home: string, local: boolean }} o @returns {Read}
+ */
+function pullRead({ stateDir, home, local }) {
+  if (local) return { from: 'RT_GCP_PROJECT', value: { local: true }, why: null };
+  const recorded = readOr(stateDir, readRecord);
+  if (recorded.why) return recorded;
+  if (!recorded.value) return { ...recorded, value: { record: null } };
+  const { record, at } = recorded.value;
+  const log = readOr(() => logOf(home, record.dataset), (file) => tailOf(file, TAIL_BYTES, RUN_OK));
+  if (log.why) return log;
+  const synced = syncedAt({ file: journalFile(stateDir()), source: () => record.source });
+  return { from: log.from, value: { record, installedAt: at, text: String(log.value ?? ''), synced }, why: null };
+}
+
+/** #2094: the dispatch.sh each of this deployment's schedule lines runs, and whether it is there. @param {string} home @param {() => string | null} deployment @returns {Read} */
+function scheduleRead(home, deployment) {
+  const from = onMac() ? 'the LaunchAgents' : 'the crontab';
+  try {
+    const own = taggedLines(readSchedule({ home, crontab: process.env.DISPATCH_CRONTAB || 'crontab' }), deployment()).filter((l) => !/^\s*#/.test(l));
+    const scripts = dispatcherSystems(own.join('\n')).map((system) => path.join(system, 'train', 'dispatch.sh'));
+    const root = productRoot();
+    return { from, value: { scripts: scripts.map((file) => ({ file, there: fs.existsSync(file) })), primary: primaryCheckout(root) ?? root }, why: null };
+  } catch (error) {
+    return { from, why: `${from} cannot be read: ${whyOf(error)}` };
+  }
+}
+
+/** @param {{ stateDir: () => string, beatDir: () => string, log: () => string, home?: string, train?: number | null, settings?: () => { get: (key: string) => unknown } }} o */
+export function machineReads({ stateDir, beatDir, log, home = process.env.HOME || os.homedir(), train = null, settings = loadSettings }) {
+  const beats = readOr(beatDir, (dir) => beatsIn(dir, train));
+  const busyTicks = orNull(() => Number(settings().get('busyPushAfter')));
+  const most = Number.isInteger(busyTicks) && Number(busyTicks) > 0 ? Number(busyTicks) : null;
+  const read = readOr(log, busyTail);
+  const tail = read.value ? { from: read.from, value: read.value.text, cut: read.value.cut, why: null } : read;
+  return {
+    health: readOr(() => path.join(stateDir(), 'health.json'), jsonOf),
+    paused: readOr(() => path.join(stateDir(), 'dispatch-paused.json'), (f) => ({ json: jsonOrNull(f), at: fs.statSync(f).mtime.toISOString() })),
+    beats: beats.value === null && !beats.why ? { ...beats, value: [] } : beats,
+    log: tail.value === null && !tail.why ? { from: tail.from, why: `${tail.from} is not there: no tick has been logged` } : tail,
+    busyTicks: most,
+    pull: pullRead({ stateDir, home, local: orNull(() => googleCloudOff(/** @type {any} */ (settings()))) === true }),
+    schedule: scheduleRead(home, () => /** @type {string | null} */ (settings().get('deployment') ?? null)),
+  };
+}
+
+/** @typedef {string | { bigquery: string, sqlite: string }} Sql */
+/** @typedef {(view: string, sql: Sql) => Promise<{ journal: Row, rows: Row[] }>} Ask */
+
+const T = (/** @type {string} */ table) => `\`{{project}}.{{dataset}}.${table}\``;
+/** @param {(store: 'bigquery' | 'sqlite') => string} text @returns {Sql} */
+const pair = (text) => ({ bigquery: text('bigquery'), sqlite: text('sqlite') });
+/** @param {number} days @param {'bigquery' | 'sqlite'} store */
+const ago = (days, store) => (store === 'bigquery' ? `TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL ${days} DAY)` : `unixepoch('now', '-${days} days', 'subsec')`);
+const TIMES = ['landed_at', 'started_at', 'state_at', 'recorded_at', 'reading_at', 'five_hour_resets_at', 'weekly_resets_at', 'newest', 'since'];
+
+/** BigQuery's REST strings and the SQLite twin's values alike: a moment as ISO, a number's text a number. @param {Row} row */
+const plainRow = (row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, TIMES.includes(k) ? bqIso(v) : typeof v === 'string' && NUMBER.test(v) ? Number(v) : v]));
+
+/** Each journal read as [view, SQL], scoped to this repository. @param {string} zone an IANA name */
+export function journalSql(zone) {
+  const mine = ofRepo('v', { raw: true });
+  const day = { bigquery: `DATE(v.started_at, '${zone}')`, sqlite: `date_tz(v.started_at, '${zone}')` };
+  const newest = (/** @type {string} */ table) => `SELECT '${table}' AS name, MAX(v.recorded_at) AS newest FROM ${T(table)} AS v WHERE ${mine}`;
+  return /** @type {Record<string, [string, Sql]>} */ ({
+    reviewers: ['review_runs_facts', pair((s) => `SELECT v.reviewer_key, v.pr, v.landed_at, v.failed FROM ${T('review_runs_facts')} AS v WHERE ${mine} AND v.scope = 'car' AND v.landed_at >= ${ago(30, s)} ORDER BY v.landed_at DESC, v.pr DESC`)],
+    costs: ['test_runs_latest', pair((s) => `SELECT ${day[s]} AS day, SUM(v.cost_usd) AS cost_usd, SUM(CASE WHEN v.cost_usd IS NULL AND v.build_id IS NOT NULL AND NOT IFNULL(v.coverage_build, FALSE) AND NOT IFNULL(v.dirty, FALSE) THEN 1 ELSE 0 END) AS unpriced FROM ${T('test_runs_latest')} AS v WHERE ${mine} AND v.started_at >= ${ago(30, s)} GROUP BY day ORDER BY day`)],
+    nightly: ['test_runs_latest', `SELECT v.run_id, v.started_at, v.verdict, v.report_url FROM ${T('test_runs_latest')} AS v WHERE ${mine} AND v.label = 'coverage-daily' ORDER BY v.started_at DESC LIMIT 30`],
+    usage: ['usage_reads_latest', pair((s) => `SELECT v.account, v.usage_from, v.reading_at, v.recorded_at, v.five_hour_left_pct, v.five_hour_resets_at, v.weekly_left_pct, v.weekly_resets_at FROM ${T('usage_reads_latest')} AS v WHERE ${mine} AND v.recorded_at >= ${ago(8, s)} ORDER BY v.recorded_at DESC LIMIT 500`)],
+    trains: ['trains_latest', `SELECT v.train_issue, v.state, v.state_at FROM ${T('trains_latest')} AS v WHERE ${mine} AND v.state IN ('running', 'arrived') ORDER BY v.state_at DESC`],
+    newest: ['car_events', ['car_events', 'gate_runs', 'train_events'].map(newest).join(' UNION ALL ')],
+    probes: ['probe_runs_latest', pair((s) => `SELECT v.target, v.recorded_at, v.ok, v.reason, v.since FROM ${T('probe_runs_latest')} AS v WHERE ${mine} AND (v.recorded_at >= ${ago(1, s)} OR (v.pushed IS NOT NULL AND v.recorded_at >= ${ago(PROBE_DAYS, s)})) ORDER BY v.recorded_at DESC LIMIT 2000`)],
+  });
+}
+
+/** @template T @param {() => T} read @returns {T | null} */
+const orNull = (read) => {
+  try {
+    return read();
+  } catch {
+    return null;
+  }
+};
+
+/** Every journal read not read, for a journal that gave no answer in time (#1487). @param {string} why @returns {JournalReads} */
+export function journalUnread(why) {
+  const not = { from: 'the journal', why };
+  return { reviewers: not, costs: not, nightly: not, usage: not, trains: not, newest: not, probes: not, rides: not, reserves: null, repo: null, freshness: null };
+}
+
+/**
+ * The journal's signals' reads, each with its own `why`; `ride` is the ride_check tool's answer for one train.
+ * @param {{ ask: Ask, ride: (train: number) => Promise<Row> | Row }} o @returns {Promise<JournalReads>}
+ */
+export async function journalReads({ ask, ride }) {
+  const cfg = orNull(() => ({ zone: config().timeZone, repo: orNull(() => config().repo) }));
+  const sql = journalSql(cfg?.zone ?? 'UTC');
+  /** @type {Row[]} */
+  const seen = [];
+  /** @type {Record<string, Read>} */
+  const got = Object.fromEntries(
+    await Promise.all(
+      Object.entries(sql).map(async ([key, [view, text]]) => {
+        try {
+          const { journal, rows } = await ask(view, text);
+          seen.push(journal);
+          // Rows of a stale copy prove nothing now, either way: the signal is not read (#1444 C6).
+          if (journal.stale === true) return [key, { from: String(journal.read), why: `${journal.read} was read from a stale local copy: ${journal.why ?? `synced ${journal.synced_at ?? 'never'}`}` }];
+          return [key, { from: String(journal.read), value: rows.map(plainRow), why: null }];
+        } catch (error) {
+          return [key, { from: view, why: `${view} cannot be read: ${whyOf(error)}` }];
+        }
+      }),
+    ),
+  );
+  const repo = cfg?.repo ?? null;
+  /** @type {Row[]} */
+  const listed = got.trains.why ? [] : got.trains.value;
+  const arrived = listed.filter((t) => t.state === 'arrived').slice(0, RIDES);
+  const rides = await Promise.all(
+    arrived.map(async (/** @type {Row} */ t) => {
+      const at = { train: t.train_issue, state_at: t.state_at, link: linkOf(repo, 'issues', t.train_issue) };
+      try {
+        const r = await ride(t.train_issue);
+        return { ...at, rungs: r.rungs, from: `ride_check (${[r.journal?.read ?? []].flat().join(', ')})` };
+      } catch (error) {
+        return { ...at, why: whyOf(error) };
+      }
+    }),
+  );
+  const reserves = orNull(() => {
+    const s = loadSettings();
+    const r = { fiveHour: Number(s.get('gateReserve')), weekly: Number(s.get('gateWeeklyReserve')) };
+    return Number.isFinite(r.fiveHour) && Number.isFinite(r.weekly) ? r : null;
+  });
+  const nightlyH = nightlyLimit(orNull(() => loadSettings().get('nightlyCron')));
+  const freshness = seen.find((j) => j.stale === true) ?? seen[0] ?? null;
+  return { reviewers: got.reviewers, costs: got.costs, nightly: got.nightly, usage: got.usage, trains: got.trains, newest: got.newest, probes: got.probes, rides: got.trains.why ? got.trains : { from: 'ride_check', value: rides, outside: listed.filter((t) => !arrived.includes(t)).map((t) => Number(t.train_issue)) }, reserves, nightlyH, repo, freshness };
+}

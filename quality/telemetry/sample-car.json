@@ -1,0 +1,42 @@
+{
+  "repo": "sample-owner/sample-repo",
+  "key": 9999,
+  "issue": "9999",
+  "prs": [
+    { "pr": "1", "car_issue": "9999", "branch": "feat/9999-sample", "opened_at": "1793696400", "merged_at": "1793714400", "developer_model": "claude-opus-5-5", "developer_effort": "xhigh", "repo": "sample-owner/sample-repo" }
+  ],
+  "diffs": [
+    { "pr": "1", "path": "lib/sample.mjs", "additions": "180", "deletions": "24", "comment_additions": "12", "comment_deletions": "3", "blank_additions": "15", "blank_deletions": "2" },
+    { "pr": "1", "path": "test/sample.test.mjs", "additions": "90", "deletions": "0", "comment_additions": "4", "comment_deletions": "0", "blank_additions": "9", "blank_deletions": "0" },
+    { "pr": "1", "path": "docs/sample.md", "additions": "40", "deletions": "6", "comment_additions": "0", "comment_deletions": "0", "blank_additions": "8", "blank_deletions": "1" }
+  ],
+  "reviews": [
+    { "pr": "1", "head": "h1", "train_run_at": null, "recorded_at": "1793704480", "round": "1", "reviewer": "sonnet", "model": "claude-sonnet-5-5", "effort": "high", "gate": "PASS", "kept": "2", "verified_real": "1", "verified_false": "1", "real_critical": "0", "dropped": "0", "same_place": "0", "changed_read": "4", "changed_files": "4", "seconds": "180", "cost_usd": "0.42", "billing": "subscription", "harness": "agentic", "tokens_input": "420000", "tokens_cached": "380000", "tokens_output": "9000", "late": "false" },
+    { "pr": "1", "head": "m1", "train_run_at": "1793716000", "recorded_at": "1793716000", "round": null, "reviewer": "claude", "model": "claude-opus-5-5", "effort": "xhigh", "gate": "PASS", "kept": "1", "verified_real": "0", "verified_false": "1", "real_critical": "0", "dropped": "0", "same_place": "0", "changed_read": "4", "changed_files": "4", "seconds": "900", "cost_usd": "2.10", "billing": "subscription", "harness": "agentic", "tokens_input": "1200000", "tokens_cached": "1100000", "tokens_output": "30000", "late": null }
+  ],
+  "findings": [
+    { "pr": "1", "head": "h1", "reviewer": "sonnet", "train_run_at": null, "recorded_at": "1793704480", "kind": "kept", "severity": "P2", "verdict": "real" },
+    { "pr": "1", "head": "h1", "reviewer": "sonnet", "train_run_at": null, "recorded_at": "1793704480", "kind": "kept", "severity": "P3", "verdict": "false" },
+    { "pr": "1", "head": "m1", "reviewer": "claude", "train_run_at": "1793716000", "recorded_at": "1793716000", "kind": "kept", "severity": "P3", "verdict": "false" }
+  ],
+  "tests": [
+    { "pr": "1", "verdict": "FAILED", "tests_total": "1840", "tests_failed": "2", "run_seconds": "540", "cost_usd": "0.18", "scope": "affected", "files_selected": "31", "coverage_build": "false", "dirty": "false" },
+    { "pr": "1", "verdict": "PASSED", "tests_total": "1842", "tests_failed": "0", "run_seconds": "520", "cost_usd": "0.17", "scope": "affected", "files_selected": "31", "coverage_build": "false", "dirty": "false" }
+  ],
+  "events": [
+    { "pr": "1", "event_id": "run-1:tests_start", "stage": "tests_start", "ts": "1793703600", "rt_version": "0.7.26" },
+    { "pr": "1", "event_id": "run-1:tests_end", "stage": "tests_end", "ts": "1793704200", "rt_version": "0.7.26" },
+    { "pr": "1", "event_id": "1:review_start:sonnet:h1", "stage": "review_start", "ts": "1793704300", "rt_version": "0.7.26" },
+    { "pr": "1", "event_id": "1:review_landed:sonnet:h1", "stage": "review_landed", "ts": "1793704480", "rt_version": "0.7.26" },
+    { "pr": "1", "event_id": "1:merged", "stage": "merged", "ts": "1793714400", "rt_version": "0.7.26" },
+    { "pr": "1", "event_id": "1:live:h2", "stage": "live", "ts": "1793714700", "detail": "sample-app", "rt_version": "0.7.26" },
+    { "pr": "1", "event_id": "1:production_verified", "stage": "production_verified", "ts": "1793715000", "rt_version": "0.7.26" }
+  ],
+  "costs": [
+    { "pr": "1", "review_cost_usd": "2.52", "test_cost_usd": "0.35", "session_cost_usd": "14.80" }
+  ],
+  "gates": [
+    { "car_issue": "9999", "verdict": "WAIT", "waited_s": "0" },
+    { "car_issue": "9999", "verdict": "GO", "waited_s": "600" }
+  ]
+}

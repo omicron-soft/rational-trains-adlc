@@ -1,0 +1,5 @@
+{:entries [
+  {:name "label", :namespace "lib.grade", :complexity 8, :coverage 0.0, :crap 72.0}
+  {:name "isPositive", :namespace "lib.grade", :complexity 1, :coverage 100.0, :crap 1.0}
+  {:name "double", :namespace "lib.grade", :complexity 1, :coverage 100.0, :crap 1.0}
+]}

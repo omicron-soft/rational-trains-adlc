@@ -1,0 +1,24 @@
+{
+  "contract": 1,
+  "kind": "declaration",
+  "seam": "prepare",
+  "adapter": {
+    "id": "uv-sync",
+    "version": "1.0.0"
+  },
+  "invoke": {
+    "profile": "command",
+    "argv": [
+      "node",
+      "../adapter.mjs",
+      "./result.json"
+    ]
+  },
+  "enforcement": "enforce",
+  "spec": {
+    "command": "uv sync --frozen",
+    "outputs": [
+      ".venv"
+    ]
+  }
+}

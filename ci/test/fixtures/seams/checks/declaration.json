@@ -1,0 +1,24 @@
+{
+  "contract": 1,
+  "kind": "declaration",
+  "seam": "checks",
+  "adapter": {
+    "id": "mypy",
+    "version": "1.0.0"
+  },
+  "invoke": {
+    "profile": "command",
+    "argv": [
+      "node",
+      "../adapter.mjs",
+      "./result.json"
+    ]
+  },
+  "enforcement": "enforce",
+  "spec": {
+    "check": "types",
+    "command": "mypy app",
+    "files": "lines",
+    "count": ": error:"
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "contract": 1,
+  "kind": "declaration",
+  "seam": "static",
+  "adapter": {
+    "id": "ruff-sarif",
+    "version": "1.0.0"
+  },
+  "invoke": {
+    "profile": "command",
+    "argv": [
+      "cat",
+      "./ruff.sarif"
+    ]
+  },
+  "enforcement": "report",
+  "spec": {
+    "tool": "ruff",
+    "format": "sarif",
+    "applicable": {
+      "files": [
+        "pyproject.toml"
+      ],
+      "onPath": [
+        "ruff"
+      ]
+    },
+    "limitMs": 60000,
+    "sarif": {
+      "rules": [
+        "F401",
+        "E501",
+        "F841"
+      ]
+    }
+  }
+}

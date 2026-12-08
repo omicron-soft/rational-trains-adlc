@@ -1,0 +1,40 @@
+{
+  "contract": 1,
+  "kind": "result",
+  "seam": "static",
+  "adapter": {
+    "id": "ruff-sarif",
+    "version": "1.0.0"
+  },
+  "source": {
+    "commit": "0123456789abcdef0123456789abcdef01234567",
+    "tree": "89abcdef0123456789abcdef0123456789abcdef"
+  },
+  "scope": {
+    "mode": "full"
+  },
+  "component": null,
+  "target": null,
+  "environment": null,
+  "channel": null,
+  "tool": {
+    "version": "0.8.4",
+    "config": "ruff.toml"
+  },
+  "state": "passed",
+  "payload": {
+    "rules": {
+      "F401": {
+        "count": 2,
+        "severity": "warning",
+        "places": [
+          "app/main.py:3",
+          "app/util.py:1"
+        ]
+      }
+    },
+    "total": 2,
+    "metrics": {}
+  },
+  "raw": "ruff.sarif"
+}

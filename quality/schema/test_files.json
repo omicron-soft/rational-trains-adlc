@@ -1,0 +1,100 @@
+[
+  {
+    "name": "run_id",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "The run (test_runs.run_id)."
+  },
+  {
+    "name": "path",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "The test file, relative to the app's folder (src/test/...). Key with run_id."
+  },
+  {
+    "name": "suite",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "The suite that ran the file, as the test seam's result names it (#1197). With component and target, the test's identity beside its path: NULL and empty are the same empty identity, every row's before the column, and test_files_latest serves it as ''."
+  },
+  {
+    "name": "component",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "The component the file tests, as the test seam's result names it (#1197); NULL where the product names none. Part of the identity, as suite."
+  },
+  {
+    "name": "target",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "The target the file ran for, as the test seam's result names it (#1197); NULL where the product names none. Part of the identity, as suite."
+  },
+  {
+    "name": "recorded_at",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED",
+    "description": "When this row was written. Append-only: the latest row per (run_id, path, suite, component, target) counts (view test_files_latest)."
+  },
+  {
+    "name": "source",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "build or backfill."
+  },
+  {
+    "name": "started_at",
+    "type": "TIMESTAMP",
+    "mode": "NULLABLE",
+    "description": "The run's start (test_runs.started_at). The partition column."
+  },
+  {
+    "name": "commit",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "The run's commit, so a flaky file (failed, then passed on the same commit) is one query away."
+  },
+  {
+    "name": "status",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "passed, failed (a file that did not run included) or skipped (every test in it skipped), as Vitest reports the file."
+  },
+  {
+    "name": "seconds",
+    "type": "FLOAT64",
+    "mode": "NULLABLE",
+    "description": "The file's duration, end minus start."
+  },
+  {
+    "name": "tests",
+    "type": "INT64",
+    "mode": "NULLABLE",
+    "description": "Tests in the file."
+  },
+  {
+    "name": "tests_failed",
+    "type": "INT64",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "tests_skipped",
+    "type": "INT64",
+    "mode": "NULLABLE",
+    "description": "Skipped, pending or todo."
+  },
+  {
+    "name": "repo",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "The repository (owner/name) of the deployment that wrote the row (#1638): stamped by the journal's one writer, and only for a deployment that names itself (RT_DEPLOYMENT, #1635). NULL is the first deployment's: its writers never set it, and its rows are not backfilled."
+  },
+  {
+    "name": "rt_version",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "The version of the system whose code wrote the row (#1749): the semver in the writing checkout's own version file under rational-trains/ (#1746), stamped by the journal's one writer; a cloud build's from the tree it was given. NULL for a row written before the column, or when that file is missing or not semver: never a guess."
+  },
+  { "name": "plugin_version", "type": "STRING", "mode": "NULLABLE", "description": "The version of the Claude Code plugin that ran the process that did the work (#939): the semver in the manifest under CLAUDE_PLUGIN_ROOT, stamped by the journal's one writer; a station or a collector stamps the producer's, from its file or its logged verdict, never its own. NULL where no plugin ran it, the manifest is unreadable, or the producer carried none: never a guess." },
+  { "name": "node_version", "type": "STRING", "mode": "NULLABLE", "description": "The Node.js version of the process that did the work (#939), as process.versions.node gives it, stamped like plugin_version: the producer's, never the station's or the collector's. NULL for a row written before the column, or a producer that carried none." },
+  { "name": "settings_digest", "type": "STRING", "mode": "NULLABLE", "description": "The settings digest of the process that did the work (#938, #939): settings_snapshots holds its rows under this digest. Stamped like plugin_version: the producer's, never the station's or the collector's. NULL for a row written before the column, or a producer that carried none." }
+]

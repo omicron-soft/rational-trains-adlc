@@ -1,0 +1,5 @@
+{
+  "tool": "pyprint",
+  "mode": "enforce",
+  "rules": { "T201": 1 }
+}

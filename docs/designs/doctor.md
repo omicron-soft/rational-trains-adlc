@@ -1,0 +1,206 @@
+# The doctor: one read-only preflight of this machine
+
+> **Status:** built · **Issue:** #1505
+
+`node rational-trains/train/doctor.mjs` (#1505) answers one question before
+anything is installed, and again whenever something stops: can this machine
+run the trains, and if not, what fixes it. It gathers what three places
+checked apart (`lib/config.mjs --check`, the wizard's `10-machine` step and
+`train/deployment.mjs --check`), reusing their code, and adds what none of
+them checked: Claude Code's permission mode and the traps of each platform.
+The adapters add their own checks to the same list (#1506): the code host's
+(GitHub's, in `lib/code-host/github/doctor.mjs`) and the product's, which it
+declares through the doctor seam. The wizard's last step runs it before the
+deployment check.
+
+```sh
+node rational-trains/train/doctor.mjs [--json] [--before-setup] [--root DIR]
+bash rational-trains/train/doctor.sh [--json] [--before-setup] [--root DIR]
+```
+
+`--root` reads that checkout instead of the one the copy runs from, as the
+wizard's check step does: its Next-step names the doctor with the wizard's
+own `--root` (#1814).
+
+`doctor.sh` is the entry point for a machine whose Node may be missing or too
+old: in bash 3.2 and POSIX tools, it reads the Node floor from the copy's
+`package.json` (`engines`, `>=24`), prints its own `FAIL` line with a `fix:`
+line and exits 1 when `node` is missing or older, and otherwise `exec`s the
+doctor with its arguments.
+
+It is not the deployment check. `deployment.mjs --check` reads an installed
+deployment (the board, the journal, the crontab line, the watchdog) and fails
+on a machine before the install by design; the doctor reads the machine and
+its settings only, and stays green on a machine that is ready to install.
+
+## The output contract
+
+```
+ok   git installed (2.47)
+warn Claude Code's permission mode (~/.claude/settings.json makes bypassPermissions the default for every session on this machine)
+     fix: remove "defaultMode": "bypassPermissions" from ~/.claude/settings.json; the trains start their conductors in auto mode themselves
+FAIL WSL: the checkout in the Linux filesystem (/mnt/c/Users/…/product)
+     fix: clone it into the Linux home (~/), not under /mnt/<drive>/: bind mounts there are slow and lose executable bits
+2 ok, 1 warn, 1 FAIL
+```
+
+- **One line per check**: `ok`, `warn` or `FAIL`, padded to five columns,
+  the check's label, and in brackets what was found.
+- **Under each `warn` and `FAIL`, one `fix:` line**: a command to run, or the
+  one place to change.
+- **A last line**: `<n> ok, <n> warn, <n> FAIL`.
+- **Exit 0** with no required failure (warnings included), **1** when a
+  required check fails, **2** on a usage error.
+- **`--json`**: `{ checks: [{ id, label, level, required, found, fix, source }],
+  status }`, `level` one of `ok`, `warn`, `fail`, `source` one of `core`,
+  `code-host`, `product`, and `status` the exit code, for the wizard (#1506)
+  and a bug report. The printed line does not show the source.
+- **`--before-setup`**: what the wizard supplies (the settings, Claude Code's
+  sign-in) is a warning, never a `FAIL`; a missing tool, a trap or auto mode
+  switched off still fails. The `rt-setup` skill runs it once bootstrap has
+  laid `rational-trains/` and before the wizard reads, and stops on exit 1
+  with its fix lines.
+- **Read-only.** It writes no file, opens no journal, takes no lease, and
+  asks no network but what a check's own tool does (`claude auth status`,
+  `gh auth status` and `gh api`, and the logins `config.mjs --check` reads).
+  A product's check runs from a temporary folder of its own, removed when
+  its turn ends. **Its own checks print no value**: a found
+  item is a version, a mode, or a path written from `~`, never a token, a key
+  or a setting's value, and every line passes `scrub()` as a net. A product's
+  check prints what it reports, and `scrub()` catches only the shapes it
+  knows: read the output, a product's lines above all, before pasting it into
+  a bug report.
+
+## The checks
+
+A check is `{ id, label, required, platforms, setup?, source?, run(io) }`,
+`run` returning `{ level, found, fix }`, or nothing where it has nothing to
+say on this machine. **Three sources, one list**, in this order: the core
+list (`train/doctor/core.mjs`) and the traps of this platform
+(`train/doctor/traps.mjs`), then the code host's checks, then the product's
+declared ones ([below](#the-code-hosts-checks-1506)). A check that throws is a `FAIL`
+with its message, never a crash; a check whose `required` is false never
+fails the run, its `FAIL` read as `warn`. Every read of the machine goes
+through `io` (the files, the commands, the settings), so a test stands in
+the kernel release file, `/etc/wsl.conf` and the managed settings.
+
+**The core list names no vendor**: no code host, no package manager, no
+product's install (a test reads both files for them). The code host's and
+the product's adapters add their checks to the same list (#1506), and no
+file of the doctor's own (`train/doctor.mjs`, `train/doctor/`) names `gh`
+(`ci/test/doctor-adapters.test.mjs`).
+
+- **the platform**: Linux, Linux (WSL) or macOS (`lib/platform.mjs`);
+  anything else a `FAIL` in `PlatformError`'s words, and nothing else runs;
+- **Node**, `runtimeVerdict` (`lib/runtime.mjs`): the floor of
+  `package.json` and the journal's SQLite check;
+- **git, tmux, curl and Claude Code installed**, and on Linux **crontab and
+  flock**, each with its version where it says one, else a `FAIL` with its
+  `brew` or `apt` line from the `INSTALL` table, which the wizard's machine
+  step imports from here;
+- **Claude Code signed in**: the subscription, through `defaultLogins(…).claude`
+  and `signedIn` for each account the trains use (`RT_CLAUDE_ACCOUNTS`, else
+  `~/.claude`), or `RT_CLAUDE_ACCESS=api-key` with a key set;
+- **Claude Code's permission mode**, read from the files, never by running
+  `claude`: each account's `settings.json`, then the managed settings of this
+  platform (`/etc/claude-code/` on Linux and WSL, `/Library/Application
+  Support/ClaudeCode/` on macOS: `managed-settings.json`, then
+  `managed-settings.d/*.json` in name order). `"disableAutoMode": "disable"`,
+  at the top or under `permissions`, is a `FAIL`: every conductor starts with
+  `--permission-mode auto` (`train/dispatch.mjs`), and without it every
+  command waits on a prompt nobody answers. `permissions.defaultMode`
+  `bypassPermissions` is a `warn`: it reaches every session on the machine,
+  and the trains never need it (Discussion #1449);
+- **the settings**: `checkSettings` once, `ok` with no required group
+  missing, else a `FAIL` naming the groups, its fix `node
+  rational-trains/lib/config.mjs --check`, whose lines say what each item
+  needs;
+- **on macOS, the checkout's folder** (not under `~/Documents`, `~/Desktop`
+  or `~/Downloads`) and **sleep on AC** (a `warn`), the deployment check's
+  own `folderVerdict` and `sleepVerdict`.
+
+## The traps: one row each
+
+`train/doctor/traps.mjs` holds a table, one row per trap, `{ platform, id,
+label, required, test, fix }`. **A trap found at an acceptance that the
+doctor can see from the machine is one row here and one test case** (its ok
+and its problem, in `ci/test/doctor.test.mjs`, or `doctor-macos.test.mjs`
+for a Mac's, which the macOS smoke runs); one that needs more than a row is
+a car of its own. A `wsl` row runs where the kernel release file says
+Microsoft, a `linux` row on Linux and WSL alike.
+
+| platform | trap | level | fix |
+|---|---|---|---|
+| WSL | the checkout under `/mnt/<drive>/` | FAIL | clone it into `~/` in the distribution |
+| WSL | `core.autocrlf` is `true` | warn | `git config --global core.autocrlf input` |
+| WSL | `node`, `git` or `claude` on the `PATH` resolves under `/mnt/` (Windows' own) | FAIL | install the Linux one, or `appendWindowsPath=false` under `[interop]` in `/etc/wsl.conf`, then `wsl --shutdown` |
+| WSL | systemd off (`[boot] systemd=true` missing from `/etc/wsl.conf`) | FAIL | put it there, then `wsl --shutdown` |
+| Linux | your systemd instance does not linger | warn | `loginctl enable-linger $USER` |
+| macOS | a job command found only on the shell's `PATH` (Homebrew), not on the scheduled jobs' (`jobEnv`); or a `claude` other than the one the dispatcher starts (`DISPATCH_CLAUDE`, else `~/.local/bin/claude`) | FAIL | `brew install <name>`; `DISPATCH_CLAUDE=<its path>` in the dispatcher's env file |
+
+A path is printed from `~`, and a Windows user's folder under `/mnt/<drive>/Users/` as `<user>`: no user name reaches the output.
+
+## The code host's checks (#1506)
+
+`lib/code-host/github/doctor.mjs` is the first file of the GitHub adapter
+that the code host port (#78) grows in; the port's other operations stay
+where they are until then (`lib/config.mjs`'s `GitHub` group,
+`train/deployment.mjs`'s GitHub items). It exports its checks in the
+doctor's shape, `INSTALL` (the machine step's `gh` row) and `ghLogin` (the
+reader of `gh auth status`, which `train/setup/board.mjs` re-exports). The
+doctor picks the code host from one table, `github` today and the only row:
+a Gitea adapter is one more row once it exists.
+
+| check | ok | otherwise |
+|---|---|---|
+| **gh installed** | its version | `FAIL`, `brew install gh` or `sudo apt install gh`; on WSL a `gh` under `/mnt/` (Windows' `gh.exe`) is a `FAIL` too, and on macOS one the scheduled jobs' `PATH` cannot find |
+| **gh signed in to github.com**, with the scopes the enabled operations need | `with repo`, or `with repo and project`; `GH_TOKEN` set counts as signed in, its scopes not read | `FAIL`, `gh auth login`; a missing scope, `gh auth refresh -s <scopes>` |
+| **the repository can be read on GitHub** (`gh api repos/<owner>/<name>`, as the deployment check reads it) | `read` | `FAIL` naming what GitHub answered; a `warn` while the settings name no repository yet (before the wizard) |
+
+**The scopes come from the operations, never a fixed list** (the grill's
+G6): reading the repository needs `repo`, and a board needs `project` only
+where one is set (`RT_BOARD_NUMBER` neither unset nor `none`). No operation
+the doctor checks needs `workflow` or `read:org`, so neither is asked for: a
+boardless installation whose token lacks `project` passes, here and at the
+wizard's last step. A token that lists no scopes (a fine-grained one) is
+`ok`, its scopes unread. The repository's name is a setting's value, so it
+is never printed.
+
+## The product's checks: the doctor seam (#1506)
+
+A product declares a check in the `doctor/` sub-folder of its adapters
+folder (`RT_STATIC_ADAPTERS`), one `<id>.json` each, held to the envelope
+(`seam: "doctor"`) and to `lib/seams/doctor.schema.json`
+([Product seams](product-seams.md#the-doctor-seam-1506)). The doctor reads
+the folder through the static registry (`doctorDeclarations` in
+`ci/static/registry.mjs`), in the working tree, the folder named by the
+target's own product file (the wizard's `--root`, never the checkout it
+runs from), and runs each declaration by
+the command profile (`invokeDoctor`, which writes the invocation and reads
+the result as the static seam's `invoke` does): in the checkout, its
+invocation and result in a temporary folder of its own, with only the
+environment its declaration grants (#462), under a limit of 30 s. Nothing of
+the product's is imported into the doctor's process.
+
+| its result | the line |
+|---|---|
+| `passed` | `ok`, its `found` |
+| `failed` | `FAIL` with the declaration's `fix` where it is `required` and its `enforcement` is `enforce`; else `warn` |
+| `not-applicable`, `absent` or `disabled`, or a `platforms` list without this one | nothing |
+| `unavailable`, `pending` or `cancelled`, a `.json` whose name is not an envelope name, a broken declaration, a timeout, no result, a result that breaks the table, a secret not set | `FAIL`, "the product's check <id> did not run: <why>", its `fix:` the declaration's file, whatever `required` says |
+
+The reference declarations are in `ci/test/fixtures/doctor-product/`
+(`.rational/adapters/doctor/`): **pnpm installed** and **node_modules
+present**, the two assumptions the core list never makes, both run by one
+small script, `present.mjs`, which a product copies to its own folder.
+
+## The wizard's check step (#1506)
+
+`train/setup/steps/90-check.mjs` runs the doctor (its `--json` rows, in the
+target's root and environment, as the deployment check is, #523) before the
+deployment check. Its lines come first, in the step's marks (`ok` ✅, `warn`
+⚠️, `FAIL` ❌), a `fix:` line under each `warn` and `FAIL`. A required
+`FAIL` makes the step's status 1, and its Next steps entry names the item
+with `node rational-trains/train/doctor.mjs`, which prints its fix again.
+The deployment check still runs after it, so the person sees both at once.
+A dry run runs neither.

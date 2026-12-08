@@ -1,0 +1,12 @@
+{
+  "name": "fixture-market",
+  "description": "A fixture marketplace whose one entry names another plugin than its manifest.",
+  "owner": { "name": "Fixture" },
+  "plugins": [
+    {
+      "name": "another-name",
+      "source": "./",
+      "description": "A fixture plugin whose marketplace entry names another plugin."
+    }
+  ]
+}

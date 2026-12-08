@@ -1,0 +1,816 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "rational-trains/train/status/snapshot.schema.json",
+  "title": "The status source: snapshot.json, schema 2",
+  "description": "One status source for every view (#833, docs/designs/status-source.md). train/snapshot.mjs writes it after each road event and on --now, from the journal, the station's train inputs, the inbox and the local state folder, never from the tracker. Schema 1's top-level fields stay beside `status` while their readers move; a reader of schema 2 reads `status` alone. No field names a host: one only a host fills is null where it has none.",
+  "type": "object",
+  "required": ["schema", "at", "by", "status"],
+  "properties": {
+    "schema": { "type": "integer", "minimum": 2, "description": "The contract's version: 3 since `writer` (#1414), 2 before it. A reader that knows 2 reads any higher version's fields it knows; a writer never replaces a higher version's snapshot written under 15 minutes ago." },
+    "at": { "type": "string", "description": "Schema 1: the road event's moment." },
+    "by": { "enum": ["dispatcher", "heartbeat", "reader"], "description": "Schema 1: who wrote it; reader is snapshot.mjs --now." },
+    "writer": {
+      "type": ["object", "null"],
+      "required": ["version", "sha"],
+      "additionalProperties": false,
+      "description": "The writing copy's release and commit (train/status/writer.mjs, #1414). A writer of an older release never replaces a newer one's snapshot written under 15 minutes ago; a snapshot without it was written by a release before 0.7.35, which the readers name as an older version.",
+      "properties": {
+        "version": { "type": ["string", "null"], "description": "The copy's VERSION, x.y.z; null when it cannot be read." },
+        "sha": { "type": ["string", "null"], "description": "The copy's commit, 8 characters; null outside a git checkout." }
+      }
+    },
+    "status": { "$ref": "#/$defs/status" }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "status": {
+      "type": "object",
+      "required": ["generated_at", "deployment", "trains", "waiting", "costs", "sources"],
+      "additionalProperties": false,
+      "properties": {
+        "generated_at": { "type": "string", "description": "When the builder wrote it (ISO 8601): the road event's moment." },
+        "deployment": {
+          "type": "object",
+          "required": ["repo", "deployment", "product_label", "versions"],
+          "additionalProperties": false,
+          "properties": {
+            "repo": { "type": ["string", "null"], "description": "The configuration's repository (lib/config.mjs)." },
+            "deployment": { "type": ["string", "null"], "description": "RT_DEPLOYMENT; null for the first deployment." },
+            "product_label": { "type": ["string", "null"], "description": "RT_PRODUCT_LABEL, the product's side label (lib/product.mjs)." },
+            "system_name": { "type": ["string", "null"], "description": "The system's display name by the factory's own rule (lib/settings.mjs displayName: RT_SYSTEM_NAME, else the deployment's name, else the repository's), #1262. Absent in a snapshot written before it." },
+            "versions": { "type": ["object", "null"], "$ref": "#/$defs/versions", "description": "The system's, main's, the dispatcher's and the running train's versions, as schema 1's `versions` (train/watch/rt-version.mjs), read locally; null when they could not be read." }
+          }
+        },
+        "trains": { "type": "array", "items": { "$ref": "#/$defs/train" }, "description": "The road (open trains and the last finished), then every arrived train, and a closed one whose manual tail is still owed or unread." },
+        "waiting": { "type": "array", "items": { "$ref": "#/$defs/waiting" }, "description": "What waits for a person, built from the trains below." },
+        "costs": {
+          "type": "object",
+          "required": ["trains", "cars"],
+          "additionalProperties": false,
+          "properties": {
+            "trains": { "type": "array", "items": { "$ref": "#/$defs/train_cost" } },
+            "cars": { "type": "array", "items": { "$ref": "#/$defs/car_cost" } }
+          }
+        },
+        "sources": {
+          "type": "object",
+          "required": ["journal", "inputs", "inbox", "local"],
+          "additionalProperties": false,
+          "properties": {
+            "journal": { "$ref": "#/$defs/journal_source", "description": "The journal through its adapter (BigQuery or SQLite): trains_latest, cars_latest, review_runs_latest, test_runs_latest, car_costs_latest, manual_steps_latest, gate_runs_latest, car_events, train_events_latest, train_inputs." },
+            "inputs": { "$ref": "#/$defs/inputs_source", "description": "The station's train-inputs file (ingest.mjs): read_at its read stamp, changed_at the file's last write; without the file the journal's train_inputs rows alone." },
+            "inbox": { "$ref": "#/$defs/source", "description": "The inbox's unclaimed hand-back files (RT_INBOX)." },
+            "local": { "$ref": "#/$defs/source", "description": "The state folder: heartbeats, lanes files, the versions." }
+          }
+        },
+        "telemetry": { "type": ["object", "null"], "$ref": "#/$defs/telemetry", "description": "This machine's telemetry, read now from its outbox and settings (quality/telemetry.mjs telemetryStatus, #1111); its cars' answers need the journal's cars, so an unread journal keeps the previous. Absent in a snapshot written before it." },
+        "ledger": {
+          "type": "object",
+          "description": "The migration ledger on dev and production as the station last read it with the signal's own reader (ingest.mjs ledgerLine, the state folder's migration-ledger.json), read now (#1113). Absent in a snapshot written before it.",
+          "required": ["state", "read_at", "dev", "prod", "why"],
+          "additionalProperties": false,
+          "properties": {
+            "state": { "enum": ["read", "off", "unread"], "description": "off: RT_LEDGER_OFF=1 on the station." },
+            "read_at": { "type": ["string", "null"] },
+            "dev": { "$ref": "#/$defs/ledger_env" },
+            "prod": { "$ref": "#/$defs/ledger_env" },
+            "why": { "type": ["string", "null"] }
+          }
+        },
+        "dispatch": { "type": ["array", "null"], "items": { "$ref": "#/$defs/dispatch" }, "description": "What holds each forming train, or the next one, from the evidence the station kept (#1113); an unread journal keeps the previous. Absent in a snapshot written before it." },
+        "machine": { "type": ["object", "null"], "$ref": "#/$defs/machine", "description": "What only the writer's machine knows (train/status/local-facts.mjs, #1265), read now on both paths, the journal read or not: the usage windows, the gate's reserves, and each running train's conductor pane and spend. A fact not read is null with its reason. Absent in a snapshot written before it." },
+        "signal": { "type": ["object", "null"], "$ref": "#/$defs/signal", "description": "The signal as the dispatcher's last tick read it (signal.mjs through dispatch.mjs, #1645), beside that tick and the schedule's next; null before any tick. A reader never runs the signal: a reading not of the last tick is unread. Absent in a snapshot written before it." }
+      }
+    },
+    "signal": {
+      "type": "object",
+      "required": ["at", "outcome", "train", "first", "last_tick", "next_tick", "silent_after"],
+      "additionalProperties": false,
+      "properties": {
+        "at": { "type": ["string", "null"], "description": "The tick that read it; one before last_tick is a tick that read none (paused, or a signal unread)." },
+        "outcome": { "enum": ["green", "red", "ambulance", "idle", "unread"], "description": "The signal's light; unread for '?' or none." },
+        "train": { "type": ["integer", "null"], "description": "The candidate the signal named." },
+        "first": {
+          "type": ["object", "null"],
+          "description": "A red's first unmet condition, in signal.mjs's order (snapshot.mjs firstUnmet); null for any other outcome.",
+          "required": ["id", "kind", "issue", "until", "text"],
+          "additionalProperties": false,
+          "properties": {
+            "id": { "type": "string", "description": "The condition's id: 1–6, G, A2, A3." },
+            "kind": { "enum": ["go", "after", "blocks_trains", "depends", "tail", "migrations", "window", "gate", "other", "unread"], "description": "unread: the condition's evidence could not be read, never a pass." },
+            "issue": { "type": ["integer", "null"], "description": "The issue it names: the train ahead, the blocks-trains issue, the dependency, the train whose tail holds it." },
+            "until": { "type": ["string", "null"], "description": "A window's reset, from status.machine.windows." },
+            "text": { "type": "string", "description": "The condition's words as the signal said them, cut at 300." }
+          }
+        },
+        "last_tick": { "type": "string", "description": "The dispatcher's last tick (schema 1's last_tick.at)." },
+        "next_tick": { "type": ["string", "null"], "description": "The first scheduled tick after it (status.deployment.versions.dispatcher.minutes); null without a schedule." },
+        "silent_after": { "type": ["string", "null"], "description": "The second scheduled tick after it, plus five minutes: a reading later than this is a silent dispatcher." }
+      }
+    },
+    "machine": {
+      "type": "object",
+      "required": ["windows", "windows_why", "reserves", "reserves_why", "conductors"],
+      "additionalProperties": false,
+      "properties": {
+        "windows": {
+          "type": ["object", "null"],
+          "description": "The usage windows from the gate's own cache (train/usage.mjs, shared by every deployment on the machine), never the endpoint; read_at is the reading's moment, which the gate refreshes while it runs.",
+          "required": ["account", "read_at", "five_hour", "seven_day"],
+          "additionalProperties": false,
+          "properties": {
+            "account": { "type": "string", "description": "The account the gate reads by default (RT_CLAUDE_ACCOUNTS, CLAUDE_CONFIG_DIR)." },
+            "read_at": { "type": ["string", "null"] },
+            "five_hour": { "$ref": "#/$defs/usage_window" },
+            "seven_day": { "$ref": "#/$defs/usage_window" }
+          }
+        },
+        "windows_why": { "type": ["string", "null"] },
+        "reserves": {
+          "type": ["object", "null"],
+          "description": "The gate's reserves in points of each window (train/settings.mjs reservesOf): the 5-hour one plus 5 per running lane of this state folder, as the gate counts.",
+          "required": ["five_hour", "weekly", "lanes"],
+          "additionalProperties": false,
+          "properties": {
+            "five_hour": { "type": "number" },
+            "weekly": { "type": "number" },
+            "lanes": { "type": "integer" }
+          }
+        },
+        "reserves_why": { "type": ["string", "null"] },
+        "conductors": { "type": "array", "items": { "$ref": "#/$defs/conductor" }, "description": "One per running train, in the snapshot's order." }
+      }
+    },
+    "usage_window": {
+      "type": "object",
+      "required": ["left", "resets_at", "none"],
+      "additionalProperties": false,
+      "properties": {
+        "left": { "type": ["number", "null"], "description": "Percent left, unrounded; null when unread or the plan has none." },
+        "resets_at": { "type": ["string", "null"] },
+        "none": { "type": "boolean", "description": "The plan has no such window." }
+      }
+    },
+    "conductor": {
+      "type": "object",
+      "required": ["train", "active_at", "attached", "active_why", "spend", "spend_why"],
+      "additionalProperties": false,
+      "properties": {
+        "train": { "type": "integer" },
+        "active_at": { "type": ["string", "null"], "description": "The conductor pane's last output as a moment (train/conductor-pane.mjs silenceOf, tmux's window_activity), never seconds: the snapshot is read minutes after." },
+        "attached": { "type": ["boolean", "null"], "description": "A person's client is attached to the pane." },
+        "active_why": { "type": ["string", "null"] },
+        "spend": { "type": ["object", "null"], "$ref": "#/$defs/spend" },
+        "spend_why": { "type": ["string", "null"] }
+      }
+    },
+    "spend": {
+      "type": "object",
+      "description": "The conductor's session with its lanes' subagents, as the watch's cost line counts it (train/watch/train-cost.mjs): each request once, by its id, its greatest usage, read on from the last read's offsets.",
+      "required": ["requests", "tokens", "usd", "unpriced"],
+      "additionalProperties": false,
+      "properties": {
+        "requests": { "type": "integer" },
+        "tokens": {
+          "type": "object",
+          "required": ["input", "cache_write", "cache_read", "output"],
+          "additionalProperties": false,
+          "properties": { "input": { "type": "integer" }, "cache_write": { "type": "integer" }, "cache_read": { "type": "integer" }, "output": { "type": "integer" } }
+        },
+        "usd": { "type": ["number", "null"], "description": "At API list prices (quality/claude-rates.json); null when any request's model has no price, never a part." },
+        "unpriced": { "type": "integer" }
+      }
+    },
+    "telemetry": {
+      "type": "object",
+      "required": ["consent", "outbox", "read_at", "pending", "rejected", "export", "send", "unrecorded", "receipts", "scheduled_at", "salted", "cars"],
+      "additionalProperties": false,
+      "properties": {
+        "consent": { "enum": ["on", "off"], "description": "RT_TELEMETRY: on sends, anything else is off." },
+        "outbox": { "type": "string", "description": "The outbox folder read (quality/telemetry.mjs outboxDir)." },
+        "read_at": { "type": "string", "description": "When it was read." },
+        "pending": { "type": ["integer", "null"], "description": "Envelopes queued and not yet taken; null when the outbox is not there." },
+        "rejected": { "type": ["integer", "null"], "description": "Envelopes in the outbox's rejected/, each with its reason file beside it; null when the outbox is not there." },
+        "export": { "type": ["object", "null"], "$ref": "#/$defs/telemetry_run", "description": "The newest --export as outcomes.json records it; null when none was recorded." },
+        "send": { "type": ["object", "null"], "$ref": "#/$defs/telemetry_run", "description": "The newest --send as outcomes.json records it; null when none was recorded." },
+        "unrecorded": { "type": ["string", "null"], "description": "Why export and send are null: no outcomes.json, as before the record began (#1111); null when it is there." },
+        "receipts": {
+          "type": ["object", "null"],
+          "description": "receipts.jsonl: the receiver's 202 and 409 answers, kept to the day as it records them; null with no file.",
+          "required": ["taken", "newest_day"],
+          "additionalProperties": false,
+          "properties": { "taken": { "type": "integer" }, "newest_day": { "type": ["string", "null"], "description": "YYYY-MM-DD, the receipts' own precision." } }
+        },
+        "scheduled_at": { "type": ["string", "null"], "description": "The station's scheduling stamp alone: when its tick last started an export and a send, never their outcome." },
+        "salted": { "type": "boolean", "description": "Whether this machine has its salt; the salt itself is never read out." },
+        "cars": {
+          "type": "array",
+          "description": "Each merged car of the snapshot's trains, by its key's receipt: taken (202 or 409), rejected, or waiting; empty without a salt.",
+          "items": {
+            "type": "object",
+            "required": ["train", "car", "ack"],
+            "additionalProperties": false,
+            "properties": { "train": { "type": ["integer", "null"] }, "car": { "type": "integer" }, "ack": { "enum": ["taken", "rejected", "waiting"] } }
+          }
+        }
+      }
+    },
+    "telemetry_run": {
+      "type": "object",
+      "required": ["attempted_at", "finished_at", "by", "outcome", "code", "line"],
+      "additionalProperties": false,
+      "properties": {
+        "attempted_at": { "type": "string", "description": "When it started." },
+        "finished_at": { "type": ["string", "null"], "description": "When it ended; null while it runs, or when it never ended." },
+        "by": { "enum": ["cli", "schedule"], "description": "cli: a person's run; schedule: the station's tick (train/ingest.mjs telemetryLine)." },
+        "outcome": { "enum": ["running", "ok", "failed"] },
+        "code": { "type": ["integer", "null"], "description": "Its exit status; null while it runs." },
+        "line": { "type": ["string", "null"], "description": "Its last line, as it printed it." }
+      }
+    },
+    "source": {
+      "type": "object",
+      "required": ["ok", "read_at", "age_s", "error"],
+      "additionalProperties": false,
+      "properties": {
+        "ok": { "type": "boolean" },
+        "read_at": { "type": ["string", "null"], "description": "When it was last read; a part not read now keeps the previous snapshot's." },
+        "age_s": { "type": ["integer", "null"], "description": "generated_at less read_at, in seconds." },
+        "error": { "type": ["string", "null"] }
+      }
+    },
+    "journal_source": {
+      "type": "object",
+      "required": ["ok", "read_at", "age_s", "error"],
+      "additionalProperties": false,
+      "properties": {
+        "ok": { "type": "boolean" },
+        "read_at": { "type": ["string", "null"], "description": "When it was last read; a journal not read now keeps the previous snapshot's." },
+        "age_s": { "type": ["integer", "null"], "description": "The journal's age: generated_at less synced_at where the read took the pulled local copy, else less read_at, in seconds (#1336, #1486)." },
+        "error": { "type": ["string", "null"] },
+        "store": { "enum": ["sqlite", "bigquery", null], "description": "The store the read took (journal.mjs readStore); null when not known. Absent in a snapshot written before it (#1336)." },
+        "synced_at": { "type": ["string", "null"], "description": "The local copy's oldest synced_at over its pulled tables (journal.mjs syncedAt): the start of each table's last successful pull, never moved by a failed one; for a read of BigQuery, the copy's that read went past as stale, else null (#1486); null for a journal written here. Absent in a snapshot written before it." },
+        "stale": { "type": "boolean", "description": "A read of the local copy with synced_at more than 15 minutes before generated_at (three missed 5-minute pulls, #1331); never a read of BigQuery (#1486). Absent in a snapshot written before it." }
+      }
+    },
+    "inputs_source": {
+      "type": "object",
+      "required": ["ok", "read_at", "age_s", "error"],
+      "additionalProperties": false,
+      "properties": {
+        "ok": { "type": "boolean", "description": "The file is there and the station stamped a whole read of it." },
+        "read_at": { "type": ["string", "null"], "description": "The station's read stamp (train-inputs.read, ingest.mjs READ_STAMP), written after each whole read of the inputs, a change or none (#1264)." },
+        "age_s": { "type": ["integer", "null"], "description": "generated_at less read_at, in seconds." },
+        "error": { "type": ["string", "null"] },
+        "changed_at": { "type": ["string", "null"], "description": "The train-inputs file's last write: the station rewrites it only when a value changed (#1264). Absent in a snapshot written before it." }
+      }
+    },
+    "versions": {
+      "type": "object",
+      "description": "train/watch/rt-version.mjs readVersions, with its formatLine (#1264).",
+      "required": ["rt", "main", "dispatcher", "train", "line"],
+      "additionalProperties": false,
+      "properties": {
+        "rt": { "type": ["string", "null"], "description": "The system's VERSION on origin/main; null when unreadable." },
+        "main": {
+          "type": ["object", "null"],
+          "description": "origin/main of this checkout: its version file's version and its short sha, one commit's; null when unreadable.",
+          "required": ["version", "sha"],
+          "additionalProperties": false,
+          "properties": { "version": { "type": ["string", "null"] }, "sha": { "type": "string" } }
+        },
+        "dispatcher": {
+          "type": "object",
+          "description": "The dispatcher's checkout, which the cron line names.",
+          "required": ["installed", "version", "behind"],
+          "additionalProperties": false,
+          "properties": {
+            "installed": { "type": "boolean", "description": "Whether the cron line names a checkout." },
+            "version": { "type": ["string", "null"], "description": "Its version file at its HEAD." },
+            "behind": { "type": ["integer", "null"], "description": "The lag: its HEAD's commits behind origin/main; null when it cannot be counted, never 0." },
+            "sha": { "type": ["string", "null"], "description": "Its HEAD's short sha, which the version finding is keyed on (#1377)." },
+            "movedAt": { "type": ["string", "null"], "description": "When origin/main's commit was made." },
+            "endedAt": { "type": ["string", "null"], "description": "When the last train ended, from the journal's reading." },
+            "minutes": { "type": ["array", "null"], "items": { "type": "integer" }, "description": "The minutes of the hour its cron line ticks at." }
+          }
+        },
+        "train": {
+          "type": ["object", "null"],
+          "description": "The running train, or null.",
+          "required": ["number", "version", "mark"],
+          "additionalProperties": false,
+          "properties": { "number": { "type": "integer" }, "version": { "type": ["string", "null"] }, "mark": { "type": "string" } }
+        },
+        "line": { "type": "string", "description": "formatLine's words, uncoloured, with the catch-up the last tick allows (#1106)." },
+        "components": {
+          "type": ["array", "null"],
+          "description": "rt-version.mjs readComponents (#1865): each component's Rational Trains VERSION from its own system folder, the copy on main the reference; the line carries train/ops/core/components.mjs's mark. Null when not read; absent in a snapshot written before it.",
+          "items": {
+            "type": "object",
+            "required": ["name", "label", "version", "applies"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string", "description": "copy, checkout, dispatcher, server, hub, watchdog, mcp, or a host's own (plugin)." },
+              "label": { "type": "string" },
+              "version": { "type": ["string", "null"], "description": "Null: not read, or, with differs, not the copy's." },
+              "applies": { "type": "boolean", "description": "False: this installation has no such component, never counted." },
+              "why": { "type": ["string", "null"] },
+              "differs": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    },
+    "train": {
+      "type": "object",
+      "required": ["train", "state", "version", "kind", "short_name", "go", "lanes", "heartbeat", "critical_path", "cars", "manual", "closeout", "gate"],
+      "additionalProperties": false,
+      "properties": {
+        "train": { "type": "integer", "description": "The train's issue number (trains_latest)." },
+        "state": { "enum": ["draft", "ready", "running", "arrived", "closed"], "description": "The state shown: trains_latest's furthest state reached, unless the station first saw the State line say another after that move (train_inputs state_line), when it is the line's (#1990, train/status/state-line.mjs; state_check says which and why)." },
+        "state_check": {
+          "type": ["object", "null"],
+          "description": "#1990: where the State line, as the station last saw it, and the journal's move disagree: both, the one shown and why; null when they agree or the line was never seen. Absent in a snapshot written before it.",
+          "required": ["line", "journal", "shown", "why"],
+          "additionalProperties": false,
+          "properties": {
+            "line": {
+              "type": "object",
+              "required": ["state", "seen_at"],
+              "additionalProperties": false,
+              "properties": {
+                "state": { "enum": ["draft", "ready", "running", "arrived", "closed"] },
+                "seen_at": { "type": ["string", "null"], "description": "train_inputs state_line said_at: when the station first saw the line say it; the station's last whole read for a value only its own file holds; null when neither is known." }
+              }
+            },
+            "journal": {
+              "type": "object",
+              "required": ["state", "at"],
+              "additionalProperties": false,
+              "properties": {
+                "state": { "enum": ["draft", "ready", "running", "arrived", "closed"] },
+                "at": { "type": ["string", "null"], "description": "trains_latest state_at." }
+              }
+            },
+            "shown": { "enum": ["line", "journal"], "description": "line when it was seen after the journal's move, else journal." },
+            "why": { "type": "string" }
+          }
+        },
+        "version": { "type": ["string", "null"], "description": "trains_latest." },
+        "kind": { "type": ["string", "null"], "description": "trains_latest: null is standard." },
+        "short_name": { "type": ["string", "null"], "description": "trains_latest." },
+        "arrived_at": { "type": ["string", "null"], "description": "trains: its first arrival (#1645). Absent in a snapshot written before it." },
+        "go": { "type": ["string", "null"], "description": "train_inputs go: one character per go box, x ticked, - open; or 'no section' / 'no box'." },
+        "go_boxes": {
+          "type": ["array", "null"],
+          "description": "train_inputs go:<name> (#1263): each go box by its name (its bold lead), in name order, a box gone from the issue left out; null with no go read, or before the station first wrote its boxes by name. Absent in a snapshot written before it.",
+          "items": {
+            "type": "object",
+            "required": ["name", "ticked"],
+            "additionalProperties": false,
+            "properties": { "name": { "type": "string" }, "ticked": { "type": "boolean" } }
+          }
+        },
+        "lanes": {
+          "type": "array",
+          "description": "The lanes file of a running train, each lane's status from its heartbeat (state folder).",
+          "items": {
+            "type": "object",
+            "required": ["lane", "car", "status", "since"],
+            "additionalProperties": false,
+            "properties": { "lane": { "type": "string" }, "car": { "type": "integer" }, "status": { "type": ["string", "null"] }, "since": { "type": ["string", "null"] } }
+          }
+        },
+        "heartbeat": {
+          "type": ["object", "null"],
+          "description": "The conductor's heartbeat file of a running train (state folder), as train/beat-file.mjs reads it; null with none.",
+          "required": ["at", "line", "account", "load", "order", "in_progress"],
+          "additionalProperties": false,
+          "properties": {
+            "at": { "type": "string", "description": "When it beat." },
+            "line": { "type": ["string", "null"], "description": "Its one-line summary." },
+            "account": { "type": ["string", "null"], "description": "The agent account the conductor runs under, where it has more than one." },
+            "load": {
+              "type": ["object", "null"],
+              "description": "The machine's load at the beat.",
+              "required": ["l1", "cores", "lanes", "workers"],
+              "additionalProperties": false,
+              "properties": { "l1": { "type": ["number", "null"] }, "cores": { "type": ["number", "null"] }, "lanes": { "type": ["number", "null"] }, "workers": { "type": ["number", "null"] } }
+            },
+            "order": { "type": "array", "items": { "type": "integer" }, "description": "The conductor's run order of the cars." },
+            "in_progress": {
+              "type": "array",
+              "description": "The cars it holds in development, each with its lane, board status and when a beat first saw it.",
+              "items": {
+                "type": "object",
+                "required": ["car", "lane", "status", "since"],
+                "additionalProperties": false,
+                "properties": { "car": { "type": "integer" }, "lane": { "type": ["string", "null"] }, "status": { "type": ["string", "null"] }, "since": { "type": ["string", "null"] } }
+              }
+            }
+          }
+        },
+        "critical_path": { "type": "array", "items": { "type": "integer" }, "description": "The longest chain of cars not yet merged or closed, each after the cars it depends on (plan:<car>:depends)." },
+        "critical_path_ran": { "type": ["array", "null"], "items": { "type": "integer" }, "description": "Once every car is merged or closed (train/status/ran-path.mjs, #1264): each merged car's chain back through the dependency that merged last, the one spanning longest from its first car's GO (train-railgun.mjs carMoments) to its last car's merge; null while a car is open, or none merged. Absent in a snapshot written before it." },
+        "cars": { "type": "array", "items": { "$ref": "#/$defs/car" }, "description": "The planned roster (train_inputs roster, in plan order), then any car with settings lines or a PR row." },
+        "manual": { "type": ["object", "null"], "$ref": "#/$defs/tail", "description": "A finished train's manual tail; null for an open one." },
+        "closeout": { "type": ["object", "null"], "$ref": "#/$defs/closeout", "description": "A running or finished train's close-out; null for a draft or ready one." },
+        "cost": { "$ref": "#/$defs/train_cost", "description": "Its own entry of costs.trains, inline (#1262). Absent in a snapshot written before it." },
+        "progress": { "$ref": "#/$defs/progress", "description": "The train's progress as tw's bar counts it (#1323, train/status/progress.mjs): stages() of train/watch/train-bar.mjs over this train's cars, head, go, close-out steps, main's version (deployment.versions.main.version) and whether a close-out review was posted, counted after this write's heartbeat and lanes. Absent in a snapshot written before it." },
+        "gate": {
+          "type": ["object", "null"],
+          "description": "gate_runs_latest: the train's newest gate run.",
+          "required": ["verdict", "reason", "car", "at"],
+          "additionalProperties": false,
+          "properties": { "verdict": { "type": "string" }, "reason": { "type": ["string", "null"] }, "car": { "type": ["integer", "null"] }, "at": { "type": ["string", "null"] } }
+        },
+        "roles": {
+          "type": ["object", "null"],
+          "description": "train_events_latest roles_asked: the models and efforts the dispatcher's newest start of this train asked for, never what a session ran on; null for a train no dispatcher started (#1106). Absent in a snapshot written before it.",
+          "required": ["at", "conductor", "developers"],
+          "additionalProperties": false,
+          "properties": {
+            "at": { "type": ["string", "null"], "description": "When that start was." },
+            "conductor": { "$ref": "#/$defs/role", "description": "The conductor's model and effort." },
+            "developers": { "$ref": "#/$defs/role", "description": "The developers' model and the effort asked of them; a car's own effort line wins for that car." }
+          }
+        },
+        "queue_stop": {
+          "type": ["object", "null"],
+          "description": "train_inputs queue_stop, queue_stop_url and queue_stop_why (#1875): the release queue's newest stop comment on the train issue, null once a later release comment supersedes it or none was read. Absent in a snapshot written before it.",
+          "required": ["pr", "at", "url", "why"],
+          "additionalProperties": false,
+          "properties": { "pr": { "type": "integer" }, "at": { "type": ["string", "null"] }, "url": { "type": ["string", "null"] }, "why": { "type": "string", "description": "The stop's words, cut to 120 characters." } }
+        },
+        "go_check": {
+          "type": ["object", "null"],
+          "description": "The recorded go against the plan's inputs now (train/plan-digest.mjs goVerdict, the queue's own check, #1875), its digest the plan's now; null for a train with no go recorded. Absent in a snapshot written before it.",
+          "required": ["ok", "digest", "text"],
+          "additionalProperties": false,
+          "properties": { "ok": { "type": "boolean" }, "digest": { "type": "string" }, "text": { "type": "string" } }
+        },
+        "ride": {
+          "type": "object",
+          "description": "What only the tracker holds of the ride, as the station wrote it to train_inputs (#1111: subs, closeout_state, retrospective, release); each null until it was read. Absent in a snapshot written before it.",
+          "required": ["sub_issues", "closeout_open", "retrospective", "release"],
+          "additionalProperties": false,
+          "properties": {
+            "sub_issues": { "type": ["array", "null"], "items": { "type": "integer" }, "description": "train_inputs subs: the train issue's sub-issues, every page." },
+            "closed_sub_issues": { "type": ["array", "null"], "items": { "type": "integer" }, "description": "train_inputs subs_closed (#1266): those of its sub-issues that are closed, a car closed by hand among them. Absent in a snapshot written before it." },
+            "closeout_reviews": {
+              "type": ["object", "null"],
+              "description": "train_inputs closeout_reviews and closeout_review:<name>[:<pr>] (#1266): each close-out reviewer's train review as the station read it from the close-out's comments (train/status/closeout-reviews.mjs); null until it read them. Absent in a snapshot written before it.",
+              "required": ["issue", "reviewers"],
+              "additionalProperties": false,
+              "properties": {
+                "issue": { "type": "integer", "description": "The close-out whose comments were read." },
+                "reviewers": {
+                  "type": "array",
+                  "description": "Every close-out reviewer the system knows, in its order.",
+                  "items": {
+                    "type": "object",
+                    "required": ["name", "review", "kept", "critical", "briefs", "cost", "prs"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "name": { "type": "string" },
+                      "review": { "enum": ["posted", "none", "unreadable"], "description": "posted and parsed, none posted, or a review that could not be parsed." },
+                      "kept": { "type": ["integer", "null"], "description": "Its kept findings over the whole train." },
+                      "critical": { "type": ["integer", "null"], "description": "Of them critical." },
+                      "briefs": { "type": ["integer", "null"], "description": "The rows of its per-PR table." },
+                      "cost": { "type": ["string", "null"], "description": "Its price as its heading line says it, the unpriced PRs named; null when it gives none." },
+                      "prs": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "required": ["pr", "kept", "unread"],
+                          "additionalProperties": false,
+                          "properties": { "pr": { "type": "integer" }, "kept": { "type": "integer" }, "unread": { "type": "boolean", "description": "Its brief came back with an empty answer." } }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "closeout_open": { "type": ["boolean", "null"], "description": "train_inputs closeout_state: the filed close-out still open." },
+            "retrospective": { "type": ["boolean", "null"], "description": "train_inputs retrospective: a comment on the train issue opens with ## Retrospective." },
+            "release": {
+              "type": ["object", "null"],
+              "description": "train_inputs release: the default branch's version file and changelog, as train/ride-rungs.mjs releaseFacts reads them.",
+              "required": ["main", "heading"],
+              "additionalProperties": false,
+              "properties": { "main": { "type": ["string", "null"], "description": "Its version file's version; null when not readable." }, "heading": { "type": "boolean", "description": "Its changelog has a heading for the train's version." } }
+            }
+          }
+        }
+      }
+    },
+    "role": {
+      "type": "object",
+      "required": ["model", "effort"],
+      "additionalProperties": false,
+      "properties": { "model": { "type": "string" }, "effort": { "type": "string" } }
+    },
+    "progress": {
+      "type": "object",
+      "required": ["stages", "done", "of", "pct", "current"],
+      "additionalProperties": false,
+      "properties": {
+        "stages": {
+          "type": "array",
+          "description": "Each stage in tw's order: go, cars, checks, review, triage, release, stats, retro, arrived, manual; a stage the close-out says is not needed is left out.",
+          "items": {
+            "type": "object",
+            "required": ["name", "dots"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string", "description": "The stage's name, as barLines spells it in full." },
+              "dots": { "type": "string", "description": "One mark per step: ● done, ◐ under way, ○ to come, ? not read (never a guess)." },
+              "count": { "type": "string", "description": "The cars stage alone: merged/total, as barLines draws it." },
+              "icons": { "type": "array", "items": { "type": "string" }, "description": "The manual stage alone: the icon before each of its dots." }
+            }
+          }
+        },
+        "done": { "type": "number", "description": "As fillLine counts it: ● 1, ◐ 0.5, ○ and ? 0." },
+        "of": { "type": "integer", "description": "The steps counted: every dot." },
+        "pct": { "type": "integer", "description": "done of of, in percent, floored as fillLine floors it." },
+        "current": { "type": ["string", "null"], "description": "The stage under way: the first with a ◐, else the first not done; null when every stage is done." }
+      }
+    },
+    "car": {
+      "type": "object",
+      "required": ["car", "place", "title", "depends", "state", "lane", "pr", "opened_at", "review", "tests", "test_runs", "events", "moments", "size", "hand_back"],
+      "additionalProperties": false,
+      "properties": {
+        "car": { "type": "integer", "description": "The car's issue number." },
+        "place": { "type": ["integer", "null"], "description": "Its place in the roster, from 1; null for a car off the plan." },
+        "title": { "type": ["string", "null"], "description": "train_inputs plan:<car>:title, the tracker's title, else the plan cell's." },
+        "depends": { "type": "array", "items": { "type": "integer" }, "description": "train_inputs plan:<car>:depends: the plan's depends-on cell." },
+        "state": { "enum": ["planned", "working", "review", "ready", "blocked", "merged", "closed"], "description": "cars_latest's PR state, the newest hand-back and the lane: merged, then an open PR (blocked or ready by its hand-back, else review), then working in a lane, closed, planned." },
+        "lane": { "type": ["string", "null"], "description": "The lane that holds it (the lanes file)." },
+        "pr": { "type": ["integer", "null"], "description": "cars_latest: its newest PR; null before one exists." },
+        "opened_at": { "type": ["string", "null"], "description": "cars_latest: when its newest PR opened." },
+        "first_opened_at": { "type": ["string", "null"], "description": "cars_latest: when its first PR opened, which bounds its GO (#1264). Absent in a snapshot written before it." },
+        "merged_at": { "type": ["string", "null"], "description": "cars_latest: when its merged PR merged; null before (#1264). Absent in a snapshot written before it." },
+        "review": {
+          "type": ["object", "null"],
+          "description": "review_runs_latest of its newest PR, train-level reviews left out.",
+          "required": ["rounds", "verdicts"],
+          "additionalProperties": false,
+          "properties": {
+            "rounds": { "type": "integer" },
+            "verdicts": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["round", "reviewer", "gate", "kept", "real", "false", "failed"],
+                "additionalProperties": false,
+                "properties": {
+                  "round": { "type": ["integer", "null"] },
+                  "reviewer": { "type": "string" },
+                  "gate": { "type": ["string", "null"] },
+                  "kept": { "type": ["integer", "null"], "description": "Findings the quote gate kept." },
+                  "real": { "type": ["integer", "null"], "description": "Findings verified real." },
+                  "false": { "type": ["integer", "null"], "description": "Kept findings verified false." },
+                  "failed": { "enum": ["balance", "quota", "error", null], "description": "Why a run that did not review is no round (cloud-reviewer/lib/ladder.mjs failureOf); null for one that reviewed." }
+                }
+              }
+            }
+          }
+        },
+        "tests": {
+          "type": ["object", "null"],
+          "description": "test_runs_latest: the newest of test_runs, the one run that supplies its verdict and its counts together (#1657).",
+          "required": ["verdict", "at"],
+          "additionalProperties": false,
+          "properties": { "verdict": { "type": ["string", "null"] }, "at": { "type": ["string", "null"] }, "total": { "$ref": "#/$defs/test_count" }, "passed": { "$ref": "#/$defs/test_count" }, "skipped": { "$ref": "#/$defs/test_count" } }
+        },
+        "test_runs": {
+          "type": "array",
+          "description": "test_runs_latest of its newest PR, and of its branch before the PR existed, newest first; coverage and dirty runs left out.",
+          "items": {
+            "type": "object",
+            "required": ["id", "head", "at", "seconds", "verdict"],
+            "additionalProperties": false,
+            "properties": { "id": { "type": "string" }, "head": { "type": ["string", "null"] }, "at": { "type": ["string", "null"] }, "seconds": { "type": ["number", "null"], "description": "Its wall time, else its run time." }, "verdict": { "type": ["string", "null"] }, "total": { "$ref": "#/$defs/test_count" }, "passed": { "$ref": "#/$defs/test_count" }, "skipped": { "$ref": "#/$defs/test_count" } }
+          }
+        },
+        "events": {
+          "type": "array",
+          "description": "car_events of each of its PRs (#1731), one row an event, oldest first: its ride (opened, tests, reviews, rounds, fixes, merge, release, hand-backs).",
+          "items": {
+            "type": "object",
+            "required": ["id", "stage", "at", "reviewer", "head", "detail"],
+            "additionalProperties": false,
+            "properties": { "id": { "type": "string" }, "stage": { "type": "string" }, "at": { "type": ["string", "null"] }, "pr": { "type": ["integer", "null"], "description": "The PR it is of; absent from a snapshot written before #1731." }, "reviewer": { "type": ["string", "null"] }, "head": { "type": ["string", "null"] }, "detail": { "type": ["string", "null"] }, "link": { "type": ["string", "null"], "description": "Where it points: a known issue's own address, in whichever repository it was filed (#1648). Absent from a snapshot written before it." } }
+          }
+        },
+        "moments": {
+          "type": "array",
+          "description": "car_events status_in_progress and status_ready of its issue, oldest first: its GO and ready on the board, which come before a PR.",
+          "items": {
+            "type": "object",
+            "required": ["stage", "at"],
+            "additionalProperties": false,
+            "properties": { "stage": { "enum": ["status_in_progress", "status_ready"] }, "at": { "type": ["string", "null"] } }
+          }
+        },
+        "workflow": {
+          "type": "object",
+          "description": "car_events status_in_progress, status_ready and status_done of its issue (#1112): the newest move, the further stage breaking a tie, whatever its PR's state. A null stage is no move recorded, read; a snapshot without this key never read it.",
+          "required": ["stage", "at"],
+          "additionalProperties": false,
+          "properties": { "stage": { "enum": ["status_in_progress", "status_ready", "status_done", null] }, "at": { "type": ["string", "null"] } }
+        },
+        "size": {
+          "type": "object",
+          "required": ["said", "max_code_lines"],
+          "additionalProperties": false,
+          "properties": {
+            "said": { "type": ["string", "null"], "description": "train_inputs car:<car>:size, its Size line as the gate shows it." },
+            "max_code_lines": { "type": ["integer", "null"], "description": "cars_latest set_max_code_lines: the cap its car report measured it against; null where the column is not there yet." }
+          }
+        },
+        "hand_back": {
+          "type": ["object", "null"],
+          "description": "The newest hand-back of its newest PR: car_events handed_back, or the inbox's unclaimed file.",
+          "required": ["at", "status", "block", "refused"],
+          "additionalProperties": false,
+          "properties": { "at": { "type": ["string", "null"] }, "status": { "type": ["string", "null"] }, "block": { "type": ["string", "null"] }, "refused": { "type": "array", "items": { "type": "string" } } }
+        },
+        "diff": {
+          "type": ["object", "null"],
+          "description": "train_inputs diff:<pr> and diff:<pr>:lines (#1266): its newest PR's diff as train/watch/train-railgun.mjs diffOf reads it, its keys as that record's; null for a PR the station has not read. Absent in a snapshot written before it.",
+          "required": ["pr", "state", "createdAt", "mergedAt", "byClass", "partial", "format"],
+          "additionalProperties": false,
+          "properties": {
+            "pr": { "type": "integer" },
+            "state": { "type": "string" },
+            "createdAt": { "type": ["string", "null"] },
+            "mergedAt": { "type": ["string", "null"] },
+            "byClass": {
+              "type": "object",
+              "description": "Lines added and deleted per path class (quality/railgun.mjs linesByClass).",
+              "additionalProperties": { "type": "object", "required": ["add", "del"], "additionalProperties": false, "properties": { "add": { "type": "integer" }, "del": { "type": "integer" } } }
+            },
+            "partial": { "type": "boolean", "description": "Its file list was longer than one read." },
+            "format": { "type": ["integer", "null"], "description": "Its reformat commits; null when that cannot be told." }
+          }
+        }
+      }
+    },
+    "tail": {
+      "type": "object",
+      "required": ["state", "read_at", "open", "done", "unread"],
+      "additionalProperties": false,
+      "properties": {
+        "state": { "enum": ["open", "done", "unread"], "description": "open when a step is open; unread when nothing is open and a part was not read, or the tail was never acquired; done only when every part was read." },
+        "read_at": { "type": ["string", "null"], "description": "train_inputs manual: when its reading last changed." },
+        "open": { "type": "array", "items": { "$ref": "#/$defs/step" } },
+        "done": { "type": "array", "items": { "$ref": "#/$defs/step" } },
+        "unread": { "type": "array", "items": { "type": "string" }, "description": "train_inputs manual:unread:<what>: what the station could not read." }
+      }
+    },
+    "step": {
+      "type": "object",
+      "required": ["rule", "what"],
+      "additionalProperties": false,
+      "properties": {
+        "rule": { "enum": ["line", "step", "car", "migration", "function"], "description": "line: the train's legacy Manual line; step: manual_steps_latest; car: a manual car; migration: a file with no production ledger row; function: a changed function not yet deployed. All but step are train_inputs manual:<rule>:<what>." },
+        "what": { "type": "string" },
+        "step_id": { "type": "string", "description": "A step rule's manual_steps_latest step_id (#1113); absent on the other rules." },
+        "kind": { "type": ["string", "null"], "description": "A step rule's manual_steps_latest kind (#959): null is a row written before the column." },
+        "blocks": { "type": ["string", "null"], "description": "A step rule's manual_steps_latest blocks, as declared: the signal never reads it, so it holds nothing (status.dispatch does)." }
+      }
+    },
+    "closeout": {
+      "type": "object",
+      "required": ["state", "issue", "steps"],
+      "additionalProperties": false,
+      "properties": {
+        "state": { "enum": ["unread", "none", "filed"], "description": "train_inputs closeout: unread when never read, none when none is filed, filed with its issue." },
+        "issue": { "type": ["integer", "null"] },
+        "steps": {
+          "type": ["object", "null"],
+          "description": "train_inputs closeout:<step>: each step the close-out strip shows, by its id.",
+          "additionalProperties": { "enum": ["done", "open", "skipped", "missing"] }
+        },
+        "boxes": {
+          "type": ["object", "null"],
+          "description": "train_inputs closeout_boxes (#1113): every numbered box as close-out-close.mjs reads it, the strip's groups or not; null when the station has not read them.",
+          "required": ["count", "open"],
+          "additionalProperties": false,
+          "properties": {
+            "count": { "type": "integer", "description": "The numbered boxes found." },
+            "open": { "type": "array", "items": { "type": "string" }, "description": "The ids of those neither ticked nor not needed, in order." }
+          }
+        },
+        "holds": { "type": ["array", "null"], "items": { "type": "string" }, "description": "What keeps it open, by the closer's own rule (train/holds.mjs closeOutHolds) over boxes, the train's state and manual_steps_latest; a fact not read is a hold; null when none is filed or it is unread. Absent in a snapshot written before it." },
+        "hold_items": { "type": "array", "items": { "$ref": "#/$defs/hold_item" }, "description": "The same holds as data, in the same order, each text byte-equal to its line in holds (train/holds.mjs closeOutHoldItems, #1262). Present only when one is filed." }
+      }
+    },
+    "hold_item": {
+      "type": "object",
+      "required": ["hold", "box", "step_id", "title", "kind", "text"],
+      "additionalProperties": false,
+      "properties": {
+        "hold": { "enum": ["train", "boxes_unread", "no_boxes", "box", "steps_unread", "step_open", "step_kind"], "description": "train: its train has not arrived; boxes_unread, steps_unread: a fact not read; no_boxes: no numbered box found; box: a numbered box open; step_open: a journal step open; step_kind: a journal step of a kind outside the allowed ones (#959)." },
+        "box": { "type": ["string", "null"], "description": "A box hold's id (2b, 3, ...)." },
+        "step_id": { "type": ["string", "null"], "description": "A step hold's manual_steps_latest step_id." },
+        "title": { "type": ["string", "null"], "description": "A step hold's manual_steps_latest title." },
+        "kind": { "type": ["string", "null"], "description": "A step hold's manual_steps_latest kind." },
+        "text": { "type": "string", "description": "The closer's own words (close-out-close.mjs)." }
+      }
+    },
+    "hold": {
+      "type": "object",
+      "required": ["from", "train", "issue", "env", "files", "since"],
+      "additionalProperties": false,
+      "properties": {
+        "from": { "type": "string", "description": "blocks:<issue>: train_inputs, an open sub-issue of the previous train marked Blocks: next train; migration-ledger: the station's ledger reading." },
+        "train": { "type": ["integer", "null"], "description": "The previous train whose sub-issue it is." },
+        "issue": { "type": ["integer", "null"] },
+        "env": { "enum": ["dev", "prod", null] },
+        "files": { "type": ["array", "null"], "items": { "type": "string" }, "description": "The migration files with no ledger row there." },
+        "since": { "type": ["string", "null"], "description": "When it was read: the input's said_at, or the ledger's read_at." }
+      }
+    },
+    "dispatch": {
+      "type": "object",
+      "required": ["train", "version", "previous", "holds", "unread"],
+      "additionalProperties": false,
+      "properties": {
+        "train": { "type": ["integer", "null"], "description": "A forming train (ready first, then draft, by version), or null: the next one to be formed." },
+        "version": { "type": ["string", "null"] },
+        "previous": { "type": ["integer", "null"], "description": "The train it follows, by the signal's rule (train/holds.mjs previousTrain over trains_latest)." },
+        "previous_state": { "type": ["string", "null"], "description": "That train's state (#1767): once arrived or closed the signal's condition 2 passes, so the queue no longer names it." },
+        "holds": { "type": "array", "items": { "$ref": "#/$defs/hold" }, "description": "The signal's condition 5 as the station's evidence reads it." },
+        "unread": { "type": "array", "items": { "type": "string" }, "description": "Evidence not read: never a pass." }
+      }
+    },
+    "ledger_env": {
+      "type": ["object", "null"],
+      "required": ["missing", "error"],
+      "additionalProperties": false,
+      "properties": {
+        "missing": { "type": ["array", "null"], "items": { "type": "string" }, "description": "The files with no ledger row; null when it was not read." },
+        "error": { "type": ["string", "null"] }
+      }
+    },
+    "waiting": {
+      "type": "object",
+      "required": ["kind", "train", "car", "what", "since"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["go", "manual", "refused", "blocked", "gate", "question", "release_go", "merge"], "description": "go: a draft or ready train's go box unticked, Authority aside (#1981); manual: an open step of its manual tail; refused: a lane's refused command that stopped its car, its newest hand-back not ready and the car not merged (one per car, #994); blocked: a car whose newest hand-back is blocked with no refusal, the block's words; gate: a running train's newest gate run said WAIT; question: the running train's conductor stands at a question its dispatcher found and said (dispatch-state.json, #1857), its words the question's, until a tick reads its pane without it; release_go: a running train's newest release-queue stop is at its go and the go's verdict now still asks the owner for a fresh one (#1875), the digest the plan's now; or a running train stopped there, or a draft or ready one with no stop, whose go RT_OWNERS refuses, naming who ticked it, or unknown (#1979); merge: a running train's car or release that the release queue parked for the owner's merge, its Authority not given (#1981), one per PR from its open journal step, until the station reads Authority given or the PR merged." },
+        "train": { "type": "integer" },
+        "car": { "type": ["integer", "null"] },
+        "what": { "type": "string", "description": "Its words, which the notify memory keys a manual or refused wait on: never changed by a field beside it." },
+        "since": { "type": ["string", "null"] },
+        "step_id": { "type": "string", "description": "A manual or merge wait of a journal step: its manual_steps_latest step_id (#1262, #1981); absent on every other wait." },
+        "step_kind": { "type": ["string", "null"], "description": "That step's manual_steps_latest kind; null is a row written before the column." },
+        "title": { "type": ["string", "null"], "description": "That step's manual_steps_latest title." },
+        "blocks": { "type": ["string", "null"], "description": "That step's manual_steps_latest blocks, as declared: it holds nothing (status.dispatch does)." },
+        "link": { "type": ["string", "null"], "description": "A release_go wait's stop comment on the train issue; absent on every other wait." },
+        "action": { "type": "string", "description": "What a release_go or merge wait asks of the owner; absent on every other wait." }
+      }
+    },
+    "test_count": { "type": ["integer", "null"], "minimum": 0, "description": "test_runs_latest tests_total, tests_passed or tests_skipped of that one run: tests, never runs; null when the run recorded none, absent in a snapshot written before it (#1657)." },
+    "money": { "type": ["number", "null"], "description": "Unknown (null) when any part is: a partial sum is never shown as the whole." },
+    "train_cost": {
+      "type": "object",
+      "required": ["train", "usd", "review_usd", "test_usd", "session_usd", "human_hours", "unpriced"],
+      "additionalProperties": false,
+      "properties": {
+        "train": { "type": "integer" },
+        "usd": { "$ref": "#/$defs/money", "description": "The priced cars' api_price_usd together; the unpriced ones are named." },
+        "review_usd": { "$ref": "#/$defs/money" },
+        "test_usd": { "$ref": "#/$defs/money" },
+        "session_usd": { "$ref": "#/$defs/money" },
+        "human_hours": { "$ref": "#/$defs/money" },
+        "unpriced": { "type": "array", "items": { "type": "integer" }, "description": "Cars with a PR and no full price yet." }
+      }
+    },
+    "car_cost": {
+      "type": "object",
+      "required": ["train", "car", "usd", "review_usd", "test_usd", "session_usd", "human_hours", "tokens"],
+      "additionalProperties": false,
+      "properties": {
+        "train": { "type": "integer" },
+        "car": { "type": "integer" },
+        "usd": { "$ref": "#/$defs/money", "description": "car_costs_latest api_price_usd over the car's PRs." },
+        "review_usd": { "$ref": "#/$defs/money" },
+        "test_usd": { "$ref": "#/$defs/money" },
+        "session_usd": { "$ref": "#/$defs/money" },
+        "human_hours": { "$ref": "#/$defs/money" },
+        "tokens": {
+          "type": "object",
+          "description": "car_costs_latest session_*_tokens over the car's PRs; null where a row or the table lacks the column, never 0.",
+          "required": ["input", "cache_write", "cache_read", "output"],
+          "additionalProperties": false,
+          "properties": { "input": { "$ref": "#/$defs/money" }, "cache_write": { "$ref": "#/$defs/money" }, "cache_read": { "$ref": "#/$defs/money" }, "output": { "$ref": "#/$defs/money" } }
+        }
+      }
+    }
+  }
+}

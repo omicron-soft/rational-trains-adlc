@@ -1,0 +1,31 @@
+{
+  "contract": 1,
+  "kind": "result",
+  "seam": "checks",
+  "adapter": {
+    "id": "mypy",
+    "version": "1.0.0"
+  },
+  "source": {
+    "commit": "0123456789abcdef0123456789abcdef01234567",
+    "tree": "89abcdef0123456789abcdef0123456789abcdef"
+  },
+  "scope": {
+    "mode": "full"
+  },
+  "component": null,
+  "target": null,
+  "environment": null,
+  "channel": null,
+  "tool": {
+    "version": "1.13.0",
+    "config": "mypy.ini"
+  },
+  "state": "passed",
+  "payload": {
+    "check": "types",
+    "exit": 0,
+    "files": [],
+    "errors": 0
+  }
+}

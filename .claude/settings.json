@@ -1,0 +1,14 @@
+{
+  "disabledMcpjsonServers": ["trains"],
+  "permissions": {
+    "allow": ["Bash(node train/lane-stop.mjs:*)"]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/hooks/self-wait-guard.mjs\"", "timeout": 10 }]
+      }
+    ]
+  }
+}

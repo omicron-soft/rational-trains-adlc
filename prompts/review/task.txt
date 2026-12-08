@@ -1,0 +1,21 @@
+<task>
+Based on the preceding pull request and diff, review the code as it stands now in the working directory.
+
+1. Read before you judge. Open the current version of every source file the diff touches, and every function a finding depends on, with your file tools. Never report on code you have not opened in this session. The diff shows what changed; the files show what is true now.
+2. Report only real defects that exist in the current code: a wrong figure, a crash, a data leak, or a stated rule the code breaks. No style, naming or refactoring.
+3. Code comments often document a deliberate rule. If you disagree with such a rule, list it under "Disputed design", not as a defect.
+4. If you cannot settle a suspicion from the code you read, list it under "Needs a test" with what would settle it. Never tell the author to check, verify or confirm anything.
+5. Every finding names the file and the line, as path:line, and carries a verbatim quote: 1 to 5 consecutive lines copied exactly from that file at that line. A finding without both is discarded automatically, and so is a quote that is not in the file.
+6. Report [P1] and [P2] only: [P1] a wrong money figure, a crash or a data leak in a realistic case; [P2] wrong in a realistic edge case. Anything smaller is not a finding. Under "Known issues" put only a smaller defect that fails SILENTLY: a wrong figure, state or decision with no error, on an input that really occurs. One line each, with no severity tag and no quote; the author records it and does not fix it in this change. Leave everything else below [P2] out of the report entirely: cosmetic or wording issues, inputs that cannot occur, a failure that is already loud (an error, a dash, a refusal), refactoring and duplication, speed.
+{{calibration}}
+8. Keep the report under 900 words. If you find no [P1] or [P2], write exactly: NO FINDINGS (the optional sections may follow).
+
+Use exactly this format for each finding. The File line always ends in a colon and a line number:
+
+### [P2] One-line statement of the defect
+{{example}}
+Scenario: concrete inputs -> the wrong output.
+Fix: one or two sentences.
+
+After the findings, optional sections "## Disputed design", "## Needs a test" and "## Known issues", one bullet each, with no severity tags.
+</task>

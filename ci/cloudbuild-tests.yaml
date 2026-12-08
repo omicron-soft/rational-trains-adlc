@@ -1,0 +1,140 @@
+# The app's tests and linter in Cloud Build (#468). Submitted by rational-trains/ci/cloud-test.sh
+# with the worktree as its source, uncommitted changes included.
+#
+# One step: the tests, the report and its upload (rational-trains/ci/run-tests.sh), whose exit
+# code is the verdict. The report goes up from inside the step through the
+# storage API (rational-trains/ci/upload-report.mjs), so it reaches the bucket whether the tests
+# pass or fail, and no second image is pulled for it (#468: that step was a
+# minute of every run).
+#
+# A template (#944): {{project}} and the other names in double braces are
+# this deployment's, filled in from rational-trains/lib/config.mjs by the script that
+# submits it (node rational-trains/lib/config.mjs --render <this file>), which sends the
+# rendered copy. Cloud Build's own $BUILD_ID and ${_SUBSTITUTIONS} are its own.
+steps:
+  - id: tests
+    name: '${_RUNNER}'
+    entrypoint: bash
+    # The system's folder in the upload (#2207): rational-trains in a product, . at the system's own root.
+    args: ['${_RT}/ci/run-tests.sh']
+    # Each secret's lines go when the launcher fetches no such secret, and these two with the last of them (#1756).
+    secretEnv: # secrets
+      - APP_ENV # app-env
+      - RT_GITHUB_ALERTS_TOKEN # alerts-token
+    env:
+      # The app's .env secret (#1694, RT_APP_ENV_SECRET) as the launcher
+      # resolved it: none takes out every line marked app-env, and no .env.
+      - 'RUN_APP_ENV_SECRET=${_APP_ENV_SECRET}'
+      - 'BUILD_ID=$BUILD_ID'
+      - 'RUN_LABEL=${_LABEL}'
+      - 'RUN_BRANCH=${_BRANCH}'
+      - 'RUN_COMMIT=${_COMMIT}'
+      - 'RUN_DIR=${_RUN}'
+      # The machine below, the run's kind's (#1663), for the report's head.
+      - 'RUN_MACHINE={{test_machine}}'
+      - 'REPORTS_BUCKET={{reports_bucket}}'
+      # The inbox the run's result file goes to (#1852), RT_INBOX's syntax: the
+      # reports bucket's inbox/<deployment, or first>/, which ci-tester already
+      # writes. Handed to write-test-run.mjs alone, never to the lanes' tests.
+      - 'RUN_INBOX=gcs'
+      # The names the run's own tools read (#944): the writer of its rows,
+      # the report's links, and the test that holds them out of the tree.
+      - 'RT_GCP_PROJECT={{project}}'
+      - 'RT_GCP_REGION={{region}}'
+      - 'RT_DATASET={{dataset}}'
+      - 'RT_REPO_OWNER={{repo_owner}}'
+      - 'RT_REPO_NAME={{repo_name}}'
+      # 1 for a coverage build (rational-trains/ci/cloud-test.sh --coverage, #487).
+      - 'VITEST_COVERAGE=${_COVERAGE}'
+      # 1 for a survey (cloud-test.sh --survey, #1757): its static stage and the suite's limit.
+      - 'RUN_SURVEY=${_SURVEY}'
+      # Its limit as the launcher resolved it (#2015), given to the settings reader alone. Empty: unset.
+      - 'RUN_SURVEY_MINUTES=${_SURVEY_MINUTES}'
+      - 'RT_PRODUCT_FACTS=${_PRODUCT_FACTS}'
+      # The product's suite and lanes as the launcher resolved them (#1588):
+      # run-tests.sh hands them to product.mjs alone, never to the lanes' tests
+      # (hence RUN_, not RT_). Empty: unset, the product's file decides.
+      - 'RUN_TEST_COMMAND=${_TEST_COMMAND}'
+      - 'RUN_TEST_REPORT=${_TEST_REPORT}'
+      - 'RUN_TEST_LANES=${_TEST_LANES}'
+      # The lint, format and type checks likewise (#460), to checks.mjs alone.
+      - 'RUN_LINT=${_LINT}'
+      - 'RUN_FORMAT_CHECK=${_FORMAT_CHECK}'
+      - 'RUN_FORMAT_FIX=${_FORMAT_FIX}'
+      - 'RUN_TYPECHECK=${_TYPECHECK}'
+      # The system's lanes, run or skip, as the launcher resolved them: to
+      # product.mjs --system-lanes alone. Empty: the build resolves them.
+      - 'RUN_SYSTEM_LANES=${_SYSTEM_LANES}'
+      # RT_INSTALL_COMMAND as the launcher resolved it (#604): to
+      # runner-tag.mjs --words alone. Empty: unset, the product's file decides.
+      - 'RUN_INSTALL_COMMAND=${_INSTALL_COMMAND}'
+      # RT_PRODUCT_ADAPTER as the launcher resolved it (#1935): to the
+      # adapter's readers alone (runner-tag.mjs --words, the static stage).
+      # Empty: unset, the product's file decides; none: no adapter.
+      - 'RUN_PRODUCT_ADAPTER=${_PRODUCT_ADAPTER}'
+      # The OSV stage's folders as the launcher resolved them (#1633): handed
+      # to the static stage alone, as RT_IMPORT_ROOTS. Empty: unset, the
+      # product's file decides; none: no folder.
+      - 'RUN_IMPORT_ROOTS=${_IMPORT_ROOTS}'
+      # RT_GATES as the launcher resolved it (#73): handed to the static
+      # stage, the ratchet and the report alone, never to the lanes' tests.
+      # Empty: unset, the product's file decides; none: no gate of the product's.
+      - 'RUN_GATES=${_GATES}'
+      # The deployment's name (#1637), for the report's heading. Empty: the
+      # first deployment.
+      - 'RUN_DEPLOYMENT=${_DEPLOYMENT}'
+      # RT_SYSTEM_NAME (#470), for the report's heading: the build has no
+      # settings file. Empty: unset.
+      - 'RUN_SYSTEM_NAME=${_SYSTEM_NAME}'
+      # The same name for the run's own tools (#1658): the journal's writer
+      # stamps the deployment's repo on every row the run writes (test_runs,
+      # test_files, coverage_dirs, static_findings, the run's car_events).
+      # Empty is unset: the first deployment, its rows as before. The node
+      # lanes' tests never read it (rational-trains/lib/test-names.mjs drops it).
+      - 'RT_DEPLOYMENT=${_DEPLOYMENT}'
+      # The install's id after a clean start under a reused name (#674): the
+      # rows' stamp and the inbox's prefix carry it. Empty: none, as before.
+      - 'RT_INSTALL_ID=${_INSTALL_ID}'
+availableSecrets: # secrets
+  secretManager: # secrets
+    # The product's .env (its dev .env in the app's folder: without it the app's test files that read it fail to collect).
+    - versionName: projects/{{project}}/secrets/${_APP_ENV_SECRET}/versions/latest # app-env
+      env: APP_ENV # app-env
+    # Dependabot's alerts for the deps collector (#1756), handed to the static stage alone (run-tests.sh).
+    - versionName: projects/{{project}}/secrets/ci-github-alerts-token/versions/latest # alerts-token
+      env: RT_GITHUB_ALERTS_TOKEN # alerts-token
+substitutions:
+  _RUNNER: {{region}}-docker.pkg.dev/{{project}}/{{runner_repository}}/app-test-runner:missing
+  _RUN: manual
+  _LABEL: ''
+  _BRANCH: ''
+  _COMMIT: ''
+  _BRANCH_TAG: manual
+  _COVERAGE: '0'
+  _SURVEY: '0'
+  _SURVEY_MINUTES: ''
+  _PRODUCT_FACTS: 'on'
+  _TEST_COMMAND: ''
+  _TEST_REPORT: ''
+  _TEST_LANES: ''
+  _LINT: ''
+  _FORMAT_CHECK: ''
+  _FORMAT_FIX: ''
+  _TYPECHECK: ''
+  _SYSTEM_LANES: ''
+  _INSTALL_COMMAND: ''
+  _PRODUCT_ADAPTER: ''
+  _IMPORT_ROOTS: ''
+  _GATES: ''
+  _APP_ENV_SECRET: ''
+  _DEPLOYMENT: ''
+  _INSTALL_ID: ''
+  _SYSTEM_NAME: ''
+  _RT: rational-trains
+tags: ['app-tests', '${_BRANCH_TAG}']
+serviceAccount: projects/{{project}}/serviceAccounts/ci-tester@{{project}}.iam.gserviceaccount.com
+options:
+  machineType: {{test_machine}}
+  logging: CLOUD_LOGGING_ONLY
+  substitutionOption: ALLOW_LOOSE
+timeout: 1800s

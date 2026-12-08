@@ -1,0 +1,23 @@
+# A second deployment's watchdog (#1636), one instance per deployment: rt-train-watchdog@<deployment>.
+# The first deployment keeps rt-train-watchdog.service; this template never replaces it, and
+# the first deployment's install line (`cp .../rt-train-watchdog.* ...`) does not copy it. Installed between trains, by hand,
+# from that deployment's own checkout, into its own folder, so its copy never overwrites the first deployment's:
+#   install -D -m 755 rational-trains/train/watchdog.sh ~/.local/lib/rt-train/<deployment>/watchdog.sh
+#   install -D -m 644 rational-trains/train/watchdog.mjs ~/.local/lib/rt-train/<deployment>/watchdog.mjs
+#   install -D -m 755 rational-trains/train/notify.sh ~/.local/lib/rt-train/<deployment>/notify.sh
+#   cp rational-trains/train/systemd/rt-train-watchdog@.* ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now rt-train-watchdog@<deployment>.timer
+# Or all five lines at once, from the same checkout: RT_DEPLOYMENT=<deployment> node rational-trains/train/machine.mjs --watchdog [--dry-run]
+# docs/designs/train-lanes.md ("Installing the watchdog") has the whole step.
+[Unit]
+Description=Rational Trains watchdog of deployment %i: notify when a train's conductor goes quiet
+
+[Service]
+Type=oneshot
+# A user unit's PATH has neither ~/.local/bin (gh) nor, everywhere, /usr/local/bin (node).
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# The deployment it watches: its heartbeats are in its own state folder (lib/files.mjs stateDir).
+Environment=RT_DEPLOYMENT=%i
+# The second channel, as the first deployment's unit has it (#984): the same phone, through this deployment's copy of notify.sh.
+Environment=WATCHDOG_NOTIFY_CMD=%h/.local/lib/rt-train/%i/notify.sh
+ExecStart=%h/.local/lib/rt-train/%i/watchdog.sh --stale-min 30

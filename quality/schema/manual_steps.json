@@ -1,0 +1,21 @@
+[
+  { "name": "event_id", "type": "STRING", "mode": "REQUIRED", "description": "What the row is about (#945): <step_id>:<status>. The same step marked the same way twice is one event." },
+  { "name": "step_id", "type": "STRING", "mode": "REQUIRED", "description": "The step's own key, the same on every row about it (#947 writes them: the train or close-out issue and the step's place in it). View manual_steps_latest keeps the newest row per step." },
+  { "name": "train_issue", "type": "INTEGER", "mode": "REQUIRED", "description": "The train the step belongs to." },
+  { "name": "recorded_at", "type": "TIMESTAMP", "mode": "REQUIRED", "description": "When this row was written. The partition column." },
+  { "name": "source", "type": "STRING", "mode": "REQUIRED", "description": "Who wrote the row: a session's command, or the ingest of a box ticked on the issue." },
+  { "name": "status", "type": "STRING", "mode": "REQUIRED", "description": "open, done or dropped." },
+  { "name": "issue", "type": "INTEGER", "mode": "NULLABLE", "description": "Where the step is written: the train issue, or its close-out issue." },
+  { "name": "ordinal", "type": "INTEGER", "mode": "NULLABLE", "description": "Its number there (the close-out's step 7, the Manual line's 2)." },
+  { "name": "title", "type": "STRING", "mode": "NULLABLE", "description": "The step in a few words, scrubbed." },
+  { "name": "why", "type": "STRING", "mode": "NULLABLE", "description": "A dropped step's reason, or a done step's note." },
+  { "name": "blocks", "type": "STRING", "mode": "NULLABLE", "description": "next train when the step holds the next train back; NULL when it does not." },
+  { "name": "owner", "type": "STRING", "mode": "NULLABLE", "description": "Whose hand the step needs." },
+  { "name": "ts", "type": "TIMESTAMP", "mode": "NULLABLE", "description": "When it happened (the box was ticked, the command was run), where known." },
+  { "name": "kind", "type": "STRING", "mode": "NULLABLE", "description": "What the step is (#959), read from its words by train/step-kind.mjs: migration, journal, access, money, decision or device may stay a person's step; cloud_deploy, journal_update, setting or other is a !! line and holds step 7 open. NULL for a row written before the column: unknown, never a guess." },
+  { "name": "repo", "type": "STRING", "mode": "NULLABLE", "description": "The repository (owner/name) of the deployment that wrote the row (#1638): stamped by the journal's one writer, and only for a deployment that names itself (RT_DEPLOYMENT, #1635). NULL is the first deployment's: its writers never set it, and its rows are not backfilled." },
+  { "name": "rt_version", "type": "STRING", "mode": "NULLABLE", "description": "The version of the system whose code wrote the row (#1749): the semver in the writing checkout's own version file under rational-trains/ (#1746), stamped by the journal's one writer; a cloud build's from the tree it was given. NULL for a row written before the column, or when that file is missing or not semver: never a guess." },
+  { "name": "plugin_version", "type": "STRING", "mode": "NULLABLE", "description": "The version of the Claude Code plugin that ran the process that did the work (#939): the semver in the manifest under CLAUDE_PLUGIN_ROOT, stamped by the journal's one writer; a station or a collector stamps the producer's, from its file or its logged verdict, never its own. NULL where no plugin ran it, the manifest is unreadable, or the producer carried none: never a guess." },
+  { "name": "node_version", "type": "STRING", "mode": "NULLABLE", "description": "The Node.js version of the process that did the work (#939), as process.versions.node gives it, stamped like plugin_version: the producer's, never the station's or the collector's. NULL for a row written before the column, or a producer that carried none." },
+  { "name": "settings_digest", "type": "STRING", "mode": "NULLABLE", "description": "The settings digest of the process that did the work (#938, #939): settings_snapshots holds its rows under this digest. Stamped like plugin_version: the producer's, never the station's or the collector's. NULL for a row written before the column, or a producer that carried none." }
+]

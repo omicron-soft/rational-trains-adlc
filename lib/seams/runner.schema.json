@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "runner.schema.json",
+  "title": "The runner seam: the environment the product's install, build and tests run in (#454; its image profile, #457: RT_RUNNER_DOCKERFILE, RT_INSTALL_COMMAND, RT_INSTALL_INPUTS, RT_INSTALL_FILTERS)",
+  "$defs": {
+    "declaration": {
+      "type": "object",
+      "required": ["profile", "install"],
+      "additionalProperties": false,
+      "properties": {
+        "profile": { "enum": ["image"] },
+        "dockerfile": { "description": "The product's environment; absent: the system's image.", "$ref": "envelope.schema.json#/$defs/relative" },
+        "install": { "description": "The install command, run in the image, or none.", "$ref": "envelope.schema.json#/$defs/text" },
+        "inputs": { "description": "The files whose content is the image's cache identity; an install command needs one at least.", "type": "array", "minItems": 1, "items": { "$ref": "envelope.schema.json#/$defs/relative" } },
+        "filters": { "description": "The pnpm --filter selectors a pnpm install takes; none unless named.", "type": "array", "minItems": 1, "items": { "$ref": "envelope.schema.json#/$defs/text" } }
+      }
+    },
+    "result": {
+      "type": "object",
+      "required": ["tag", "os", "arch"],
+      "additionalProperties": false,
+      "properties": {
+        "tag": { "$ref": "envelope.schema.json#/$defs/text" },
+        "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "os": { "$ref": "envelope.schema.json#/$defs/name" },
+        "arch": { "$ref": "envelope.schema.json#/$defs/name" }
+      }
+    }
+  }
+}

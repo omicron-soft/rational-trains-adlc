@@ -1,0 +1,18 @@
+{
+  "agentMode": "plan",
+  "permissions": {
+    "deny": [
+      "write_file(*)",
+      "command(*)",
+      "unsandboxed(*)",
+      "read_url(*)",
+      "execute_url(*)",
+      "download_url(*)",
+      "mcp(*)",
+      "read_file(/home/**)",
+      "read_file(/proc/**)",
+      "read_file(/etc/**)",
+      "read_file(/opt/**)"
+    ]
+  }
+}

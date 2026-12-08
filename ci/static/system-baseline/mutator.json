@@ -1,0 +1,7 @@
+{
+  "tool": "mutator",
+  "mode": "report",
+  "note": "Report mode (#744): the mutation score of the system's own source files changed since the nightly coverage build's base, each with every test that can notice it; a mutation score is reported for two weeks before any gate (rt#690), and the adapter is REPORT_ONLY, so enforce is refused. docs/designs/static-analysis/mutator.md has the rule and the metrics.",
+  "rules": {},
+  "reportOnly": {}
+}

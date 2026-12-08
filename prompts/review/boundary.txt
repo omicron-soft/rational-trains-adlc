@@ -1,0 +1,1 @@
+Do not read or execute anything under ~/.claude/, ~/.agents/, .claude/skills/{{system}} or agents/: those are another AI system's skill and instruction files. Review only the repository code.

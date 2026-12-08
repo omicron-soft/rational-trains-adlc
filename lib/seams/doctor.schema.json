@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "doctor.schema.json",
+  "title": "The doctor seam: a product's own check of this machine, one line of train/doctor.mjs (#1506)",
+  "$defs": {
+    "line": { "description": "One line of the doctor's output: no line break, short enough to read.", "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[^\\r\\n]+$" },
+    "declaration": {
+      "type": "object",
+      "required": ["label", "required", "fix"],
+      "additionalProperties": false,
+      "properties": {
+        "label": { "description": "The check's line, as the doctor prints it.", "$ref": "#/$defs/line" },
+        "required": { "description": "A failed result is a FAIL when true and enforcement is enforce; a warn otherwise.", "type": "boolean" },
+        "fix": { "description": "The words of its fix: line, under a failed result.", "$ref": "#/$defs/line" },
+        "platforms": { "description": "Where it runs; elsewhere it prints nothing. linux takes WSL too.", "type": "array", "minItems": 1, "items": { "enum": ["linux", "wsl", "darwin"] } }
+      }
+    },
+    "result": {
+      "type": "object",
+      "required": ["found"],
+      "additionalProperties": false,
+      "properties": {
+        "found": { "description": "What it found, in brackets after the label: a version, a path, a yes or no, never a value.", "$ref": "#/$defs/line" }
+      }
+    }
+  }
+}

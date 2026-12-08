@@ -1,0 +1,5 @@
+{
+  "generated": ["^gen/"],
+  "lockfile": ["^uv\\.lock$"],
+  "comments": [{ "files": "\\.pyi$", "start": "^#" }]
+}

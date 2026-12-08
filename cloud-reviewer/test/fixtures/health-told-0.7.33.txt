@@ -1,0 +1,101 @@
+// @ts-check
+// What the health tool finds, said once when it starts and once when it clears (#1273), on the snapshot writer's tick.
+import fs from 'node:fs';
+import path from 'node:path';
+
+import { readJson } from '../lib/files.mjs';
+import { commandPush, notify } from './notify.mjs';
+
+export const MEMORY_FILE = 'health-told.json';
+const TRIES = 5;
+const READ_MS = 60_000;
+const MARK = Object.freeze({ red: '🔴', amber: '🟠' });
+const OF_TRAIN = new Set(['conductor', 'ride_check']);
+
+/** @typedef {import('./status/health-view.mjs').Finding} Finding */
+/** @typedef {{ findings: Finding[], checked: import('./status/health-view.mjs').Checked[] }} Health */
+/** @typedef {{ signal: string, severity: string, what: string, train: number | null, link: string | null, at: string, tries: number, pushed: boolean | null, ending?: number }} Told */
+/** @typedef {{ told: Record<string, Told>, observed_at: string | null }} Memory */
+/** @typedef {{ kind: string, severity: 'info' | 'warn' | 'action', train: number | null, text: string, link: string | null }} Notice */
+
+/** @param {string} dir @returns {Memory} */
+export function memoryOf(dir) {
+  /** @type {{ told?: unknown, observed_at?: unknown }} */
+  const read = readJson(path.join(dir, MEMORY_FILE), null) ?? {};
+  const kept = read.told !== null && typeof read.told === 'object' && !Array.isArray(read.told);
+  return { told: kept ? /** @type {Record<string, Told>} */ (read.told) : {}, observed_at: typeof read.observed_at === 'string' ? read.observed_at : null };
+}
+
+/**
+ * Pure. A told finding clears only when its signal's check, read now, passed: one not read (ok null) keeps it, and so
+ * does one still failing, whose other incidents are no proof that this one ended. A push not delivered is said again.
+ * @param {Health} health @param {Memory} memory
+ */
+export function changesOf(health, memory) {
+  const now = new Set(health.findings.map((f) => f.id));
+  const passed = new Set(health.checked.filter((c) => c.ok === true).map((c) => c.signal));
+  const told = Object.entries(memory.told);
+  return {
+    fresh: health.findings.filter((f) => !Object.hasOwn(memory.told, f.id)),
+    again: told.filter(([id, t]) => now.has(id) && t.pushed === false && t.tries < TRIES),
+    cleared: told.filter(([id, t]) => !now.has(id) && passed.has(t.signal)),
+  };
+}
+
+/** The same words each time, so a notice said again is one notification_id. @param {Told} t @returns {Notice} */
+const started = (t) => ({ kind: 'health', severity: t.severity === 'red' ? 'action' : 'warn', train: t.train, text: `${MARK[/** @type {'red' | 'amber'} */ (t.severity)] ?? MARK.red} health: ${t.what}`, link: t.link });
+/** @param {Told} t @returns {Notice} */
+const ended = (t) => ({ kind: 'recovered', severity: 'info', train: t.train, text: `✅ health, cleared: ${t.what}`, link: t.link });
+/** @param {Finding} f */
+const trainOf = (f) => (OF_TRAIN.has(f.signal) ? Number(f.id.split(':')[1]) || null : null);
+
+/** @param {Notice} n @returns {boolean | null} */
+const pushNotice = (n) => notify({ source: 'health-told', ...n }, { push: commandPush(n.text, { noTopic: true }) });
+/** @returns {Promise<Health>} */
+const healthNow = async () => /** @type {Health} */ (await (await import('./status/mcp-server.mjs')).healthNow());
+
+/** @template T @param {Promise<T>} read @param {number} ms @returns {Promise<T>} */
+function within(read, ms) {
+  /** @type {NodeJS.Timeout | undefined} */
+  let timer;
+  const late = new Promise((_, fail) => {
+    timer = setTimeout(() => fail(new Error(`the health read gave no answer in ${ms / 1000} s`)), ms);
+  });
+  return /** @type {Promise<T>} */ (Promise.race([read, late])).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Under the snapshot writer's lock: the health read first, then the memory. A read observed before the memory's last one
+ * decides nothing, so a writer that outlived a stale lock never undoes a newer writer's decision.
+ * @param {{ dir: string, health?: () => Promise<Health>, notice?: (n: Notice) => boolean | null, now?: () => Date, hold?: () => void, readMs?: number }} o
+ */
+export async function tellHealth({ dir, health = healthNow, notice = pushNotice, now = () => new Date(), hold = () => {}, readMs = READ_MS }) {
+  hold();
+  const observed = now().toISOString();
+  const got = await within(health(), readMs);
+  const memory = memoryOf(dir);
+  if (memory.observed_at && observed < memory.observed_at) return { said: [], decided: false };
+  const { fresh, again, cleared } = changesOf(got, memory);
+  const told = { ...memory.told };
+  /** @type {string[]} */
+  const said = [];
+  const say = (/** @type {Notice} */ n) => {
+    hold();
+    said.push(n.text);
+    return notice(n);
+  };
+  for (const f of fresh) {
+    const t = { signal: f.signal, severity: f.severity, what: f.what, train: trainOf(f), link: f.link, at: observed, tries: 1, pushed: null };
+    told[f.id] = { ...t, pushed: say(started(t)) };
+  }
+  for (const [id, t] of again) told[id] = { ...t, tries: t.tries + 1, pushed: say(started(t)) };
+  for (const [id, t] of cleared) {
+    const ending = (t.ending ?? 0) + 1;
+    if (say(ended(t)) === false && ending < TRIES) told[id] = { ...t, ending };
+    else delete told[id];
+  }
+  const file = path.join(dir, MEMORY_FILE);
+  fs.writeFileSync(`${file}.tmp`, `${JSON.stringify({ told, observed_at: observed }, null, 1)}\n`);
+  fs.renameSync(`${file}.tmp`, file);
+  return { said, decided: true };
+}

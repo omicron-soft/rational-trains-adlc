@@ -1,0 +1,112 @@
+// @ts-check
+/** The page's POSTs: the owner's message from the Dispatcher's composer and its receipts (#1940), and which POSTs a proxy in front of the page passes (#2091). No DOM. */
+
+const DAY_MS = 86_400_000;
+
+/** @typedef {{ id: string, text: string, sent_at: string | null, rung_at: string | null, read_at: string | null }} Said */
+/** @typedef {{ ok: true, id: string } | { ok: false, refused: string, proxy?: { status: number, why: string } }} Sent */
+/** @typedef {(url: string, init: RequestInit) => Promise<Response>} Fetch */
+/** @typedef {{ ok: true, body: any } | { ok: false, answered: boolean, off: boolean, status: number, why: string, body: any }} Posted */
+/** @typedef {{ action: string, ok: true } | { action: string, ok: false, answered: boolean, off: boolean, status: number, why: string }} Probed */
+
+/** #2091: the page's four POSTs, by the word of their path, as the header line names them. */
+export const ACTIONS = Object.freeze({ refresh: 'Refresh', say: 'Say', restart: 'Restart', 'train-quality': "a train's figures" });
+
+/** Send is on for a running train and a text that is not blank. @param {{ state?: string } | null | undefined} train @param {unknown} text */
+export const canSend = (train, text) => train?.state === 'running' && String(text ?? '').trim() !== '';
+
+/** @param {Said} m @returns {'read' | 'rung' | 'sent'} */
+const receiptOf =(m) => (m.read_at ? 'read' : m.rung_at ? 'rung' : 'sent');
+
+/**
+ * The card's lines: the last day's messages, newest first, each with its receipt and that receipt's time.
+ * @param {Said[] | null | undefined} list @param {number} [now] @returns {{ id: string, text: string, state: 'read' | 'rung' | 'sent', at: string | null }[]}
+ */
+export function receipts(list, now = Date.now()) {
+  return (list ?? [])
+    .filter((m) => now - Date.parse(String(m.sent_at)) <= DAY_MS)
+    .map((m) => {
+      const state = receiptOf(m);
+      return { id: m.id, text: m.text, state, at: m[`${state}_at`] };
+    });
+}
+
+/** A receipt still to come, so the card asks again soon. @param {Said[] | null | undefined} list @param {number} [now] */
+export const awaited = (list, now = Date.now()) => receipts(list, now).some((m) => m.state !== 'read');
+
+/** A browser's redirect, kept unfollowed, is opaque: status 0. @param {Response} r */
+const whyOf = (r) => (r.type === 'opaqueredirect' || (r.status >= 300 && r.status < 400) ? 'a redirect' : `HTTP ${r.status}`);
+const notReached = (/** @type {unknown} */ error) => `not reached (${error instanceof Error ? error.message : error})`;
+const bodyOf = (/** @type {Response} */ r) => (/^application\/json\b/.test(r.headers.get('content-type') ?? '') ? r.json().catch(() => null) : Promise.resolve(null));
+
+/**
+ * #2091: the proxy's refusal, which switches an action off: a redirect, a 401, 405 or 407, or any other answer under 500 without the
+ * server's own reason (`refused` or `error`). A 5xx (the hub's server restarting) is the moment's, and leaves it on.
+ * @param {Response} r @param {any} body
+ */
+const proxyRefused = (r, body) => r.type === 'opaqueredirect' || (r.status >= 300 && r.status < 400) || [401, 405, 407].includes(r.status) || (r.status < 500 && typeof body?.refused !== 'string' && typeof body?.error !== 'string');
+
+/**
+ * #2091: one POST with its answer read. Only 2xx with a JSON body is the server's taking it; anything else is refused, `off` when
+ * the proxy refused it, with the JSON a refusal carried, if any. `answered: false` is no answer at all.
+ * @param {Fetch} fetchImpl @param {string} url @param {RequestInit} [init] @returns {Promise<Posted>}
+ */
+export async function posted(fetchImpl, url, init = {}) {
+  let r;
+  try {
+    r = await fetchImpl(url, { method: 'POST', redirect: 'manual', ...init });
+  } catch (error) {
+    return { ok: false, answered: false, off: false, status: 0, why: notReached(error), body: null };
+  }
+  const body = await bodyOf(r);
+  return r.ok && body !== null ? { ok: true, body } : { ok: false, answered: true, off: proxyRefused(r, body), status: r.status, why: whyOf(r), body };
+}
+
+/**
+ * #2091: an action's probe, `POST can-post?action=<word>`, beside the action's own path: only its 204 says the proxy passes it, and
+ * any answer but a 5xx (the hub's server restarting) switches it off.
+ * @param {Fetch} fetchImpl @param {string[]} actions @returns {Promise<Probed[]>}
+ */
+export const probes = (fetchImpl, actions) => Promise.all(actions.map(async (action) => {
+  try {
+    const r = await fetchImpl(`can-post?action=${action}`, { method: 'POST', redirect: 'manual' });
+    return r.status === 204 ? { action, ok: true } : { action, ok: false, answered: true, off: r.status < 500, status: r.status, why: whyOf(r) };
+  } catch (error) {
+    return { action, ok: false, answered: false, off: true, status: 0, why: notReached(error) };
+  }
+}));
+
+/** @param {string[]} names */
+const listOf = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+
+/**
+ * #2091: the header's one line for the actions switched off, null while none is. `at` is an action's POST path, `<action>` in it.
+ * @param {Map<string, { why: string }>} off @param {string[]} shown @param {string} at @returns {string | null}
+ */
+export function offLine(off, shown, at) {
+  const gone = shown.filter((a) => off.has(a));
+  if (!gone.length) return null;
+  const whys = [...new Set(gone.map((a) => off.get(a)?.why))].join(', ');
+  const names = (/** @type {string[]} */ list) => listOf(list.map((a) => ACTIONS[/** @type {keyof typeof ACTIONS} */ (a)] ?? a));
+  const fix = `work on the machine, or once the proxy passes POST ${at}.`;
+  const on = shown.filter((a) => !off.has(a));
+  if (!on.length) return `Read-only here (${whys}): ${names(gone)} are off. The view updates by itself; they ${fix}`;
+  return `Behind this proxy: ${names(gone)} ${gone.length === 1 ? 'is' : 'are'} off (${whys}); ${names(on)} ${on.length === 1 ? 'works' : 'work'}. The view updates by itself; the rest ${fix}`;
+}
+
+/** #2091: the page's word to its server, which a refused POST never reaches. @param {Map<string, { status: number }>} off */
+export const refusedReport = (off) => `refused-posts?actions=${[...off.keys()].join(',')}&status=${[...off.values()][0]?.status ?? 0}`;
+
+/**
+ * The composer's click: the page's own server sends it through say.mjs; its answer, or why not, as the server said it.
+ * `proxy` is an answer that was not the server's (#2091).
+ * @param {Fetch} fetchImpl @param {number} train @param {string} text @returns {Promise<Sent>}
+ */
+export async function sendMessage(fetchImpl, train, text) {
+  const p = await posted(fetchImpl, 'say', { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ train, text }) });
+  if (p.ok) return typeof p.body?.id === 'string' ? { ok: true, id: p.body.id } : { ok: false, refused: 'the server answered without an id' };
+  const { answered, off, status, why, body } = /** @type {Extract<Posted, { ok: false }>} */ (p);
+  if (!answered) return { ok: false, refused: `the server was ${why}` };
+  const refused = String(body?.refused ?? `the server answered ${why}`);
+  return off ? { ok: false, refused, proxy: { status, why } } : { ok: false, refused };
+}

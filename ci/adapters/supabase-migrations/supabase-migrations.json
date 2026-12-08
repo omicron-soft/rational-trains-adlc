@@ -1,0 +1,13 @@
+{
+  "contract": 1,
+  "kind": "declaration",
+  "seam": "static",
+  "adapter": { "id": "supabase-migrations", "version": "1" },
+  "invoke": { "profile": "command", "argv": ["node", "rational-trains/ci/adapters/supabase-migrations/check.mjs", "supabase/migrations"] },
+  "enforcement": "report",
+  "spec": {
+    "tool": "supabase-migrations",
+    "format": "sarif",
+    "sarif": { "rules": ["immutable", "drop", "rename", "narrow", "data", "mark"] }
+  }
+}

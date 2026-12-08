@@ -1,0 +1,41 @@
+[
+  {
+    "instance_id": "org__calc-1",
+    "repo": "org/calc",
+    "base_commit": "BASE",
+    "created_at": "2026-04-20 10:00:00",
+    "docker_image": "swerebench/sweb.eval.x86_64.org_1776_calc-1:latest",
+    "problem_statement": "CLEAN: add() subtracts",
+    "hints_text": "HINT-SECRET: change the minus",
+    "test_patch": "+++ b/tests/test_calc.py\n+def test_add(): HIDDEN-PATCH\n",
+    "FAIL_TO_PASS": "[\"tests/test_calc.py::test_add\"]",
+    "PASS_TO_PASS": ["tests/test_calc.py::test_zero"],
+    "install_config": { "test_cmd": "pytest -rA tests/test_calc.py" }
+  },
+  {
+    "instance_id": "org__calc-2",
+    "repo": "org/calc",
+    "base_commit": "BASE",
+    "created_at": "2026-04-21 10:00:00",
+    "docker_image": "swerebench/sweb.eval.x86_64.org_1776_calc-2:latest",
+    "problem_statement": "P2ONCE: add() subtracts",
+    "hints_text": "HINT-SECRET: change the minus",
+    "test_patch": "+++ b/tests/test_calc.py\n+def test_add(): HIDDEN-PATCH\n",
+    "FAIL_TO_PASS": "[\"tests/test_calc.py::test_add\"]",
+    "PASS_TO_PASS": ["tests/test_calc.py::test_zero"],
+    "install_config": { "test_cmd": "pytest -rA tests/test_calc.py" }
+  },
+  {
+    "instance_id": "org__calc-3",
+    "repo": "org/calc",
+    "base_commit": "BASE",
+    "created_at": "2026-04-22 10:00:00",
+    "docker_image": "swerebench/sweb.eval.x86_64.org_1776_calc-3:latest",
+    "problem_statement": "P1ALWAYS: add() subtracts",
+    "hints_text": "HINT-SECRET: change the minus",
+    "test_patch": "+++ b/tests/test_calc.py\n+def test_add(): HIDDEN-PATCH\n",
+    "FAIL_TO_PASS": "[\"tests/test_calc.py::test_add\"]",
+    "PASS_TO_PASS": ["tests/test_calc.py::test_zero"],
+    "install_config": { "test_cmd": "pytest -rA tests/test_calc.py" }
+  }
+]

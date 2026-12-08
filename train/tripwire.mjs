@@ -1,0 +1,186 @@
+// @ts-check
+// The release queue's tripwire (#1980): a car whose diff changes CI, a migration or the merge and review policy, or adds
+// a skip marker to a test, waits for the owner whatever its reviewers said, read from its diff and the journal.
+import crypto from 'node:crypto';
+
+import { globRe } from '../lib/glob.mjs';
+import { loadSettings, NONE, PRODUCT_FILE, testGlobList } from '../lib/settings.mjs';
+import { systemPrefix } from '../lib/system-root.mjs';
+import { gcloudToken, manualStepRow } from '../quality/journal.mjs';
+import { migrationsDir } from '../quality/migration-ledger.mjs';
+import { qualityOff, record } from '../quality/record.mjs';
+import { trainInputs } from './lease.mjs';
+import { nextAddedId } from './manual-step.mjs';
+import { GO_EDIT, GRANT, ownersNow, PLAN, refusedAuthor } from './plan-digest.mjs';
+import { isTestPath, TOKEN } from './queue-done-ids.mjs';
+import { readJournal } from './render.mjs';
+
+/** @typedef {(cmd: string, args: string[]) => string} Sh */
+/** @typedef {import('./render.mjs').Step} Step */
+/** @typedef {{ kind: keyof typeof KINDS, path: string, line?: number }} Trip */
+
+/** What decides a merge: the queue and its checks, the tripwire and its matcher, the go's grant, Authority, the review policy; from the system's root. */
+const POLICY = Object.freeze(['instructions/release.md', 'instructions/reviews.md', 'lib/reviewers.mjs', 'lib/glob.mjs', 'train/release-queue.mjs', 'train/queue-*.mjs', 'train/tripwire.mjs', 'train/plan-digest.mjs', 'train/authority.mjs', 'train/signal.mjs', 'train/ingest.mjs']);
+const KINDS = Object.freeze({ workflow: 'a CI workflow', migration: 'a migration', policy: 'the merge and review policy', product: "the product's own paths (RT_TRIPWIRE_PATHS)", skip: 'a skip marker added to a test' });
+const SKIP = /\.(?:skip|skipIf|skipif|todo|fixme)\b(?:\s*\(|\.\w)|\bx(?:it|describe|test)\s*\(|\b(?:skip|todo)\s*:|\bmark\.skip\b/;
+const STEP = 'Tripwire ';
+const SHOWN = 3;
+
+const why = (/** @type {unknown} */ error) => String(error instanceof Error ? error.message : error).split('\n')[0].slice(0, 160);
+
+/** RT_TRIPWIRE_PATHS's globs; none where it is unset or `none`. @param {string | null} [value] */
+export const productPaths = (value = loadSettings().get('tripwirePaths')) => (value == null || value === NONE ? [] : (testGlobList(value) ?? []));
+
+/**
+ * The kind a changed path trips, its path from the product's root; null for one that trips nothing.
+ * @param {{ prefix?: string, migrations?: string | null, extra?: string[] }} [o] @returns {(file: string) => Trip['kind'] | null}
+ */
+export function pathTrips({ prefix = systemPrefix(), migrations = migrationsDir(), extra = productPaths() } = {}) {
+  const dir = migrations?.replace(/\/+$/, '') || null;
+  // #2060: the product file sets RT_TRIPWIRE_PATHS and the queue reads the car's own, so it is policy at the product's root in either layout.
+  const policy = [PRODUCT_FILE, ...POLICY.map((p) => `${prefix}${p}`)].map(globRe);
+  const product = extra.map(globRe);
+  const matches = (/** @type {string} */ file, /** @type {RegExp[]} */ res) => res.some((re) => re.test(file));
+  return (file) => (file.startsWith('.github/workflows/') ? 'workflow' : dir && (file === dir || file.startsWith(`${dir}/`)) ? 'migration' : matches(file, policy) ? 'policy' : matches(file, product) ? 'product' : null);
+}
+
+/**
+ * Each skip marker the diff adds to a test, read at `head` with its strings and comments blanked: a fixture's says nothing.
+ * @param {{ base: string, head: string, files: string[], sh: Sh }} o @returns {Trip[]}
+ */
+export function addedSkips({ base, head, files, sh }) {
+  const tests = files.filter(isTestPath);
+  if (!tests.length) return [];
+  const diff = sh('git', ['-c', 'core.quotePath=false', 'diff', '-U0', '--no-color', '--no-ext-diff', '--no-prefix', base, head, '--', ...tests]);
+  /** @type {Map<string, number[]>} */
+  const added = new Map();
+  let file = null;
+  for (const line of diff.split('\n')) {
+    if (line.startsWith('+++ ')) file = line === '+++ /dev/null' ? null : line.slice(4).replace(/\t$/, '');
+    const hunk = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/.exec(line);
+    if (!file || !hunk) continue;
+    const [from, count] = [Number(hunk[1]), Number(hunk[2] ?? 1)];
+    added.set(file, [...(added.get(file) ?? []), ...Array.from({ length: count }, (_, i) => from + i)]);
+  }
+  return [...added].flatMap(([f, lines]) => {
+    const code = sh('git', ['show', `${head}:${f}`]).replace(TOKEN, (t) => t.replace(/[^\n]/g, ' ')).split('\n');
+    return lines.filter((n) => SKIP.test(code[n - 1] ?? '')).map((n) => /** @type {Trip} */ ({ kind: 'skip', path: f, line: n }));
+  });
+}
+
+/** @param {{ files: string[], kindOf: (file: string) => Trip['kind'] | null, base: string, head: string, sh: Sh }} o @returns {Trip[]} */
+const tripsOf = ({ files, kindOf, base, head, sh }) => [...files.flatMap((f) => { const kind = kindOf(f); return kind ? [{ kind, path: f }] : []; }), ...addedSkips({ base, head, files, sh })];
+
+/** Each kind with its first paths, in one line. @param {Trip[]} trips */
+function reasonsOf(trips) {
+  /** @type {Map<string, string[]>} */
+  const by = new Map();
+  for (const t of trips) by.set(KINDS[t.kind], [...(by.get(KINDS[t.kind]) ?? []), t.line ? `${t.path}:${t.line}` : t.path]);
+  return [...by].map(([kind, list]) => `${kind} (${list.slice(0, SHOWN).join(', ')}${list.length > SHOWN ? ` and ${list.length - SHOWN} more` : ''})`).join('; ');
+}
+
+/** The trip's key: the car and each tripped file as `head` holds it, so a clearing covers that content alone. @param {number} car @param {Trip[]} trips @param {string} head @param {Sh} sh */
+function keyOf(car, trips, head, sh) {
+  const paths = [...new Set(trips.map((t) => t.path))].sort();
+  const listed = sh('git', ['--literal-pathspecs', 'ls-tree', '-z', '--full-tree', head, '--', ...paths]).split('\0').filter(Boolean);
+  const blobs = new Map(listed.map((e) => [e.slice(e.indexOf('\t') + 1), e.split(/\s/)[2]]));
+  return crypto.createHash('sha256').update(JSON.stringify([car, paths.map((p) => [p, blobs.get(p) ?? 'gone'])])).digest('hex').slice(0, 12);
+}
+
+/**
+ * The owner's word before the go: the go in force, given by an owner, approved a plan holding the car's
+ * `**Tripwire:** expected` line (`effective:<car>:tripwire`); else why not.
+ * @param {number} car @param {Map<string, string>} inputs @param {string[] | null} owners @returns {{ ok: boolean, said: string }}
+ */
+export function expectedOf(car, inputs, owners) {
+  const edit = inputs.get(GO_EDIT);
+  const grant = /^digest \S+ at (\S+) by (\S+)$/.exec(String(edit ? inputs.get(`${GRANT}${edit}`) : ''));
+  if (!edit || !grant) return { ok: false, said: `no go is recorded as a grant (${edit ?? 'none'}) to carry a **Tripwire:** expected line` };
+  const refused = refusedAuthor(grant[2], owners);
+  if (refused) return { ok: false, said: `the go of ${grant[1]} was ${refused}` };
+  let plan = null;
+  try {
+    plan = JSON.parse(String(inputs.get(`${PLAN}${edit}`)));
+  } catch {
+    // An unreadable plan carries no line.
+  }
+  if (plan?.[`effective:${car}:tripwire`] !== 'expected') return { ok: false, said: `the go of ${grant[1]} carries no **Tripwire:** expected line on #${car}; one written since counts from a fresh go` };
+  return { ok: true, said: `#${car}'s **Tripwire:** expected line, in the go of ${grant[1]} by ${grant[2]}` };
+}
+
+/** A train's journal steps from the write copy; the queue's Authority hold reads them too (#1981). @param {number} train @returns {Promise<Step[]>} */
+export const journalSteps = async (train) => (await readJournal([train], { token: gcloudToken(), from: 'write' })).steps.get(train) ?? [];
+
+/** @param {Record<string, any>[]} rows */
+export const writeSteps = (rows) => record({ manual_steps: rows }, { token: gcloudToken() });
+
+/** @typedef {(route: string) => never} Hold */
+
+/** A journal read; a failed one holds the car. @template T @param {() => Promise<T>} read @param {string} what @param {Hold} hold @returns {Promise<T>} */
+async function readOr(read, what, hold) {
+  try {
+    return await read();
+  } catch (error) {
+    return hold(`${what} could not be read (${why(error)}): nothing was released; run the queue again.`);
+  }
+}
+
+/** The trip's step, read again: done passes, dropped or open holds. @param {Step} mine @param {{ reasons: string, hold: Hold, clear: (id: string) => string, log: (line: string) => void }} o */
+function onStep(mine, { reasons, hold, clear, log }) {
+  const said = mine.why ? ` (${mine.why})` : '';
+  if (mine.status === 'done') return log(`== tripwire: ${reasons}; cleared by its step ${mine.stepId}${said}`);
+  if (mine.status === 'dropped') return hold(`The owner dropped its step ${mine.stepId}${said}: it stays held, and a change to what tripped it is a new step.`);
+  return hold(`Its step ${mine.stepId} is open: ${clear(mine.stepId)}.`);
+}
+
+/** @param {Record<string, any>} row @param {(rows: Record<string, any>[]) => Promise<{ ok: boolean, error?: string }>} write @param {Hold} hold */
+async function writeStep(row, write, hold) {
+  let wrote;
+  try {
+    wrote = await write([row]);
+  } catch (error) {
+    wrote = { ok: false, error: why(error) };
+  }
+  if (!wrote.ok) hold(`Its step ${row.step_id} could not be written (${wrote.error}): nothing was released; run the queue again.`);
+}
+
+/**
+ * The trip's new step: done on the owner's line in the go, else open.
+ * @param {{ train: number, car: number, pr: number, key: string, trips: Trip[], all: Step[], expected: { ok: boolean, said: string }, owners: string[] | null, now: string }} o
+ */
+function newStep({ train, car, pr, key, trips, all, expected, owners, now }) {
+  const { id, ordinal } = nextAddedId(all, train);
+  const kinds = [...new Set(trips.map((t) => KINDS[t.kind]))].join(', ');
+  const why = expected.ok ? `passed on ${expected.said}` : null;
+  return manualStepRow({ train, step: id, status: expected.ok ? 'done' : 'open', issue: train, ordinal, title: `${STEP}${key}: PR #${pr} of #${car} waits for the owner's decision on ${kinds}`, why, owner: owners ? owners.join(',') : 'owner', ts: now, kind: 'decision', source: 'tripwire', recordedAt: now });
+}
+
+/**
+ * The queue's last start hold into a train branch (#1980): a car its diff trips passes on a step the owner cleared or on
+ * the owner's line in the go, else its step opens and the car is held; a car that trips nothing reads and writes nothing.
+ * @param {{ car: number, train: number, pr: number, base: string, head: string, files: string[], sh: Sh, log: (line: string) => void, dryRun?: boolean,
+ *   env?: NodeJS.ProcessEnv, owners?: string[] | null, kindOf?: (file: string) => Trip['kind'] | null, steps?: (train: number) => Promise<Step[]>,
+ *   inputs?: (train: number) => Promise<Map<string, string>>, write?: (rows: Record<string, any>[]) => Promise<{ ok: boolean, error?: string }>, now?: string }} o
+ */
+export async function checkTripwire({ car, train, pr, base, head, files, sh, log, dryRun = false, env = process.env, owners = ownersNow(), kindOf = pathTrips(), steps = journalSteps, inputs = trainInputs, write = writeSteps, now = new Date().toISOString() }) {
+  const trips = tripsOf({ files, kindOf, base, head, sh });
+  if (!trips.length) return log('== tripwire: nothing in the diff trips it');
+  const reasons = reasonsOf(trips);
+  const who = owners ? `RT_OWNERS: ${owners.join(', ')}` : 'RT_OWNERS is unset: whoever clears its step stands for the owner';
+  /** @type {Hold} */
+  const hold = (route) => {
+    throw Object.assign(new Error(`the tripwire holds PR #${pr} of #${car} for the owner (${who}): it changes ${reasons}. ${route}`), { step: 'start' });
+  };
+  if (qualityOff(env)) return hold("The journal is off here (RT_QUALITY_OFF=1), so no step records the owner's clearing: the owner merges it by hand.");
+  const key = keyOf(car, trips, head, sh);
+  const all = await readOr(() => steps(train), `Train #${train}'s steps`, hold);
+  const clear = (/** @type {string} */ id) => `the owner clears it with \`node ${systemPrefix()}train/manual-step.mjs --train ${train} --done ${id}\`, never a conductor or a lane, and the queue runs again`;
+  const mine = all.find((s) => String(s.title).startsWith(`${STEP}${key}:`));
+  if (mine) return onStep(mine, { reasons, hold, clear, log });
+  const expected = expectedOf(car, await readOr(() => inputs(train), `Train #${train}'s go`, hold), owners);
+  const row = newStep({ train, car, pr, key, trips, all, expected, owners, now });
+  if (!dryRun) await writeStep(row, write, hold);
+  const step = dryRun ? 'a dry run writes no step' : `step ${row.step_id}`;
+  if (expected.ok) return log(`== tripwire: ${reasons}; passed on ${expected.said}, journalled as ${step}`);
+  return hold(dryRun ? `A run opens its step for the owner (${step}); ${expected.said}.` : `Its step ${row.step_id} is open: ${clear(row.step_id)}; ${expected.said}.`);
+}

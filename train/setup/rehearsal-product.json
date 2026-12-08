@@ -1,0 +1,27 @@
+{
+  "files": {
+    "README.md": "# rehearsal-product\n\nA small Node package for Rational Trains' rehearsal: `pairs` reads\n`key=value` pairs, one list per line, and prints each list as JSON.\n\n```\necho 'a=1, b=2' | node src/cli.mjs\nnpm test\n```\n",
+    "package.json": "{\n  \"name\": \"rehearsal-product\",\n  \"version\": \"0.1.0\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"bin\": {\n    \"pairs\": \"src/cli.mjs\"\n  },\n  \"scripts\": {\n    \"test\": \"node --test\"\n  }\n}\n",
+    "package-lock.json": "{\n  \"name\": \"rehearsal-product\",\n  \"version\": \"0.1.0\",\n  \"lockfileVersion\": 3,\n  \"requires\": true,\n  \"packages\": {\n    \"\": {\n      \"name\": \"rehearsal-product\",\n      \"version\": \"0.1.0\",\n      \"bin\": {\n        \"pairs\": \"src/cli.mjs\"\n      }\n    }\n  }\n}\n",
+    "src/cli.mjs": "#!/usr/bin/env node\nimport fs from 'node:fs';\n\nimport { parsePairs } from './pairs.mjs';\n\nfor (const line of fs.readFileSync(0, 'utf8').split('\\n').filter((l) => l.trim())) console.log(JSON.stringify(parsePairs(line)));\n",
+    "src/pairs.mjs": "/** `a=1, b=2` → { a: '1', b: '2' }. @param {string} line @returns {Record<string, string>} */\nexport function parsePairs(line) {\n  /** @type {Record<string, string>} */\n  const out = {};\n  for (const part of line.split(',')) {\n    const [key, value] = part.split('=');\n    out[key.trim()] = value.trim();\n  }\n  return out;\n}\n",
+    "test/pairs.test.mjs": "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\n\nimport { parsePairs } from '../src/pairs.mjs';\n\ntest('pairs are read with their spaces trimmed', () => {\n  assert.deepEqual(parsePairs('a=1, b = 2'), { a: '1', b: '2' });\n});\n"
+  },
+  "tasks": [
+    {
+      "title": "pairs: a value with an = in it keeps the rest",
+      "touches": "src/pairs.mjs",
+      "body": "**Developer effort:** medium\n\nThe reason: a parser's edge case with its test; the care is the part with no `=`.\n\n**Size:** about 10 code lines\n\n## Why\n\n`parsePairs('url=a=b')` gives `{ url: 'a' }` today: everything after the second `=` is lost, and a part with no `=` throws.\n\n## What\n\nIn `src/pairs.mjs`, split each part at its first `=` only, so the value keeps the rest; a part with no `=` is skipped.\n\n## Done when\n\n- [ ] `parsePairs('url=a=b')` is `{ url: 'a=b' }` and `parsePairs('a=1,,b=2')` is `{ a: '1', b: '2' }`, each in `test/pairs.test.mjs`.\n"
+    },
+    {
+      "title": "pairs: a --keys flag on the command line",
+      "touches": "src/cli.mjs",
+      "body": "**Developer effort:** medium\n\nThe reason: one flag with a test that runs the command; the care is that the output without the flag stays as it is.\n\n**Size:** about 15 code lines\n\n## Why\n\nA reader of the output often wants the keys alone.\n\n## What\n\n`node src/cli.mjs --keys` prints each line's keys as a JSON list in place of the object.\n\n## Done when\n\n- [ ] `echo 'a=1, b=2' | node src/cli.mjs --keys` prints `[\"a\",\"b\"]`, in a test that runs the command.\n"
+    },
+    {
+      "title": "pairs: a function that writes the pairs back",
+      "touches": "src/pairs.mjs",
+      "body": "**Developer effort:** medium\n\nThe reason: one small function with its test; the care is the order of the keys.\n\n**Size:** about 10 code lines\n\n## Why\n\nThe package reads pairs and nothing writes them, so a round trip cannot be tested.\n\n## What\n\nA function `formatPairs(pairs)` in `src/pairs.mjs`: `{ a: '1', b: '2' }` gives `a=1, b=2`, the keys in their order.\n\n## Done when\n\n- [ ] `formatPairs(parsePairs('a=1, b=2'))` is `a=1, b=2`, in `test/pairs.test.mjs`.\n"
+    }
+  ]
+}

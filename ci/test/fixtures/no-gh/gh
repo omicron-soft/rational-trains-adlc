@@ -1,0 +1,4 @@
+#!/bin/sh
+# A stand-in gh first on a test's PATH: a server a test starts never asks GitHub (#1540).
+echo "a stand-in gh: tests never ask GitHub (HTTP 503)" >&2
+exit 1

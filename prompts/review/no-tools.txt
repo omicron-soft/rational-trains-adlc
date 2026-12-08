@@ -1,0 +1,3 @@
+<tools>
+You have no tools: no file reads, no search, no shell. The <files> block above holds the full current text of every file this pull request changes, as it stands after the change, and that is everything you have opened in this session. Where the task says to open a file, read it there. A file that is not in <files> is one you have not opened: do not report on it, and if a suspicion depends on it, put it under "Needs a test".
+</tools>

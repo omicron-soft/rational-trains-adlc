@@ -1,0 +1,5 @@
+{
+  "tool": "bandit",
+  "mode": "enforce",
+  "rules": { "B101": 2, "B105": 1, "B602": 1 }
+}

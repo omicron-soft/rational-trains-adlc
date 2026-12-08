@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "checks.schema.json",
+  "title": "The checks seam: lint, format and types as declared commands (#454; wired by #460)",
+  "$defs": {
+    "check": { "enum": ["lint", "format", "types"] },
+    "declaration": {
+      "type": "object",
+      "required": ["check", "command"],
+      "additionalProperties": false,
+      "properties": {
+        "check": { "$ref": "#/$defs/check" },
+        "command": { "$ref": "envelope.schema.json#/$defs/text" },
+        "fix": { "description": "The remedy a report prints, verbatim.", "$ref": "envelope.schema.json#/$defs/text" },
+        "files": { "description": "lines: the command prints one offending path per line; none: it names no files.", "enum": ["lines", "none"] },
+        "count": { "description": "A pattern each error line matches; without it errors are not counted.", "$ref": "envelope.schema.json#/$defs/text" }
+      }
+    },
+    "result": {
+      "type": "object",
+      "required": ["check", "exit"],
+      "additionalProperties": false,
+      "properties": {
+        "check": { "$ref": "#/$defs/check" },
+        "exit": { "type": "integer" },
+        "files": { "description": "Absent: the declaration names no way to read them.", "type": "array", "items": { "$ref": "envelope.schema.json#/$defs/relative" } },
+        "errors": { "description": "Absent: not counted.", "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

@@ -1,0 +1,453 @@
+#!/usr/bin/env bash
+# train-watch: look at a train WITHOUT touching it. READ ONLY: it never types into a conductor's window.
+#
+#   train-watch            live view of the newest train (colours, a header like htop, refreshed every 5 seconds)
+#   train-watch 827        live view of that train
+#   train-watch 827 -s     one snapshot, then it returns to the prompt (no live screen)
+#   train-watch -l         every deployment's train windows on this machine, each with its command to watch and to attach
+#
+# In the live view: q quits (Ctrl+C does the same). Either one stops THIS view only; the conductor never notices.
+# To type into a conductor: tmux -L rt-trains attach -t train-<N>   (a named deployment's socket: rt-trains-<deployment>; inside it Ctrl+C WOULD interrupt it; leave with Ctrl+b, then d)
+#
+# The road comes from snapshot.json (#1857), which the dispatcher's tick and the conductor's heartbeat write into
+# the state folder (snapshot.mjs, #1856): the trains and their states, the heartbeats and the versions line. The view
+# asks no journal and reads no heartbeat file of its own; a missing snapshot, or one older than two ticks, is said
+# on the status line. The usage windows with the gate's reserves, the conductor's spend and its pane's last output
+# are the snapshot's too (status.machine, #1279), as the Factory Center reads them: the view runs no gate check and
+# counts no transcript.
+#
+# Which train (#971, #1150, #1215): the one named; else the train the dispatcher's lock names
+# (dispatch-lock.json in the state folder) while its conductor window is open; else train-follow.mjs decides, from the
+# newest conductor window (tmux session train-<N> on the rt-trains socket, by when it opened) and the
+# snapshot's trains and heartbeats: the newest window unless its train has finished; else a train the snapshot
+# says is running; else a train beating now; else the lock's train; else the next ready train in the dispatcher's
+# queue (the signal's train first), the header saying what its next tick does: `no train running · next: #N …, ready:
+# the dispatcher starts it at its next tick, HH:MM`, or the red signal's reason (#1182), and no promise while the
+# dispatcher is paused or its last signal is older than its next two ticks (#1225); else the train that arrived last, the header saying `no train running · last: #N …`. Never the highest number: trains do not run in number order (#940,
+# then #970, then #884). Never a window just because it is open: an arrived train's window stays open while
+# anyone is attached to it, and held the view on #970 for hours while #884 ran. A heartbeat of an arrived train
+# never wins at all. With no train named it follows: when that choice changes, the view moves on its own, so it
+# can stay open for days (the owner, 2026-10-13).
+#
+# With no conductor (#971 item 7): a train that has been cut short, is being finished by hand or waits for
+# a decision has no conductor window by definition, and that is when it is most wanted. So the view still
+# draws it: the car table, the Now: line and the progress bar come from snapshot.json's status (#835: the journal, the
+# station's inputs and the heartbeat, as train-status-brief.mjs reads them), which needs no conductor. It says in one line that no conductor is running, so
+# a quiet train is never taken for a live one, and shows the last heartbeat with its age. With a conductor,
+# its window's tail is drawn as before.
+#
+# Time (#971 item 6): every figure says when it was read. The header line has the clock; the status line
+# says when the journal was read and when the snapshot was written; the Now: line says how long the
+# train has been in that state (its since, counted here, never frozen).
+#
+# The whole train as one progress bar (#1012), always: the go, the cars, the close-out's steps (open until its
+# issue is filed, never hidden), the release, the arrival and the hand steps left after it. train-status-brief.mjs
+# lays it out for this terminal's width (train-bar.mjs): shorter names first, a wrap only after; a change of
+# width (the phone turned) reads it again at once. It replaced #971 item 9's close-out strip.
+#
+# It is drawn under the tokens line, beside the gauges (#730; the owner, 2026-11-08), and the live state is the first
+# line's right end in short words. Its dots carry the table's own colours, so one glance reads both the same way.
+# The frame is laid out for the terminal's width and height (train-frame.mjs): nothing wraps, the header never
+# scrolls away, the pane's tail is cut first, and unfinished cars a short screen cannot hold are paged (n, p).
+#
+# Moved into the repo from ~/bin (#971): rational-trains/train/watch/, beside its helpers. ~/bin/train-watch is a
+# one-line exec of this file in the dispatcher's checkout (docs/designs/train-dispatcher.md, "train-watch").
+
+# gh lives in ~/.local/bin, which a session started over SSH (the phone) does not have on its PATH: without it the
+# car table stayed at "reading the train's status…" there, while this machine's own terminals drew it.
+export PATH="$HOME/.local/bin:$HOME/bin:$PATH"
+ARGS=("$@")
+SELF=$0
+while [ -L "$SELF" ]; do LINK=$(readlink "$SELF"); case "$LINK" in /*) SELF=$LINK ;; *) SELF=$(dirname "$SELF")/$LINK ;; esac; done
+HERE=$(cd "$(dirname "$SELF")" && pwd -P)
+# This deployment's name (#1637; RT_DEPLOYMENT, #1635: the environment or the checkout's rational-trains.env), asked
+# as dispatch.sh asks it (#1636): empty for the first deployment, the first product's, whose socket and state folder are what
+# they were. A named one's view reads its own conductors and beats (rt-trains-<deployment>,
+# <state folder>/deployments/<deployment>) and says its name in the header, never the first product's in their place. A name the
+# loader refuses (exit 3) stops the view; a question that cannot be asked at all keeps the first deployment's
+# names, as dispatch.sh does.
+DEPLOYMENT=""; rc=0
+asked=$(node "$HERE/../../lib/files.mjs" --deployment 2>/dev/null) || rc=$?
+if [ "$rc" = 0 ]; then DEPLOYMENT=$asked
+elif [ "$rc" = 3 ]; then echo "train-watch: this deployment's name is refused (node $HERE/../../lib/files.mjs --deployment says why): nothing shown" >&2; exit 1; fi
+# #494: a conductor an older dispatcher started runs on the socket's old name, looked at second; #496 retires it.
+SOCKETS=("rt-trains${DEPLOYMENT:+-$DEPLOYMENT}" "ratio-trains${DEPLOYMENT:+-$DEPLOYMENT}")
+[ -n "${TRAIN_WATCH_SOCKET:-}" ] && SOCKETS=("$TRAIN_WATCH_SOCKET")
+S=${SOCKETS[0]}
+# lib/files.mjs's stateRoot, copied: a test holds the two equal.
+ROOT=$HOME/.rational-trains
+for MARK in release.lock dispatch-tick.lock deployments; do
+  if [ -e "$HOME/.gstack/$MARK" ] && [ ! -L "$HOME/.gstack/$MARK" ]; then ROOT=$HOME/.gstack; fi
+done
+STATE_DIR=${TRAIN_WATCH_STATE_DIR:-$ROOT${DEPLOYMENT:+/deployments/$DEPLOYMENT}}
+# The header's name for the train (#658): `train #N`, or `<display name> (<deployment>) · train #N` for a named deployment, one name where the two agree.
+SHOWN=$(node "$HERE/../../lib/files.mjs" --view-name 2>/dev/null) || SHOWN=$DEPLOYMENT
+WHOSE=${SHOWN:+$SHOWN · }
+tm() { tmux -L "$S" "$@"; }
+# The most recently opened conductor window on either socket, by its creation time (never by its number).
+newest() { local s; for s in "${SOCKETS[@]}"; do tmux -L "$s" ls -F '#{session_created} #{session_name}' 2>/dev/null; done | sed -n 's/^\([0-9][0-9]*\) train-\([0-9][0-9]*\)$/\1 \2/p' | sort -n -k1,1 -k2,2 | tail -n 1 | cut -d' ' -f2; }
+# The dispatcher's current train, from its lock.
+locked() { sed -n 's/.*"train" *: *\([0-9][0-9]*\).*/\1/p' "$STATE_DIR/dispatch-lock.json" 2>/dev/null | head -n 1; }
+# Exact names only (#1150): a bare -t matches a session by prefix, so train-88 would answer for train-884. The socket it is on
+# becomes S, which every later tm reads.
+live() { local s; for s in "${SOCKETS[@]}"; do if tmux -L "$s" has-session -t "=train-$1" 2>/dev/null; then S=$s; return 0; fi; done; return 1; }
+SNAPSHOT="$STATE_DIR/snapshot.json"
+TMP=$(mktemp -d); FOLLOWNOTE="$TMP/follow-note"; : > "$FOLLOWNOTE"
+trap 'rm -rf "$TMP"' EXIT   # the live view's cleanup takes this over, and removes it too
+# The train to follow when none is named: the dispatcher's while its window is open, else train-follow.mjs's choice
+# (the head of this file has the order), which leaves its note for the header in $FOLLOWNOTE (pick runs in a
+# subshell). Should node give no answer at all, the newest window, else the lock's train.
+pick() {
+  local n w out t
+  n=$(locked)
+  if [ -n "$n" ] && live "$n"; then : > "$FOLLOWNOTE"; printf '%s' "$n"; return; fi
+  w=$(newest)
+  out=$(node "$HERE/train-follow.mjs" --pick --snapshot "$SNAPSHOT" ${w:+--window "$w"} ${n:+--lock "$n"} 2>/dev/null)
+  t=${out%%$'\t'*}
+  if [[ "$out" == *$'\t'* ]]; then printf '%s' "${out#*$'\t'}" > "$FOLLOWNOTE"; else : > "$FOLLOWNOTE"; fi
+  if [[ "$t" =~ ^[0-9]+$ ]]; then printf '%s' "$t"; return; fi
+  printf '%s' "${w:-$n}"
+}
+# The snapshot's lines for train $1 (train-follow.mjs --view): SNAPNOTE (missing, old, trains from an earlier
+# read, or an older release's write; empty when fresh), SNAPBY (its writer and release, #1414), VERSIONS (#1745's line, plain), HB_AT and HB_LINE (the train's last heartbeat); and its
+# machine facts (#1279): each window's figure and reset (W5V W5R, WKV WKR; W5N WKN: none on the plan), WREAD, WINWHY,
+# the reserves (R5, RW: empty with the weekly check off), ACTIVE_AT (the pane's last output) and COST.
+read_view() {
+  local tag a b
+  SNAPNOTE=""; SNAPBY=""; VERSIONS=""; HB_AT=""; HB_LINE=""; W5V=""; W5R=""; W5N=""; WKV=""; WKR=""; WKN=""; WREAD=""; WINWHY=""; R5=""; RW=""; ACTIVE_AT=""; COST=""; OWAIT=""; OLINK=""; HAND=""
+  while IFS=$'\t' read -r tag a b; do
+    case "$tag" in
+      WAIT) OWAIT=$a; OLINK=$b ;; HAND) HAND=1 ;;
+      SNAPSHOT) SNAPNOTE=$a ;; WRITER) SNAPBY=$a ;; VERSIONS) VERSIONS=$a ;; BEAT) HB_AT=$a; HB_LINE=$b ;; WREAD) WREAD=$a ;; WINDOWS) WINWHY=$a ;; ACTIVE) ACTIVE_AT=$a ;; SPEND) COST=$a ;;
+      RESERVES) R5=$a; RW=$b ;; W5) if [ "$a" = none ]; then W5N=1; else W5V=$a; W5R=$b; fi ;; WEEK) if [ "$a" = none ]; then WKN=1; else WKV=$a; WKR=$b; fi ;;
+    esac
+  done < <(node "$HERE/train-follow.mjs" --view --snapshot "$SNAPSHOT" --train "$1" 2>/dev/null)
+}
+# Seconds since an ISO time; empty for none.
+epoch_of() { date -d "$1" +%s 2>/dev/null || date -j -u -f '%Y-%m-%dT%H:%M:%SZ' "$1" +%s 2>/dev/null || node -e 'const t = Date.parse(process.argv[1]); if (Number.isNaN(t)) process.exit(1); console.log(Math.floor(t / 1000))' "$1" 2>/dev/null; }
+since_s() { [ -n "${1:-}" ] || return 0; local t; t=$(epoch_of "$1") || return 0; echo $(( $(date +%s) - t )); }
+span() { local s=${1:-0}; [ "$s" -lt 0 ] && s=0; if [ "$s" -ge 86400 ]; then printf '%dd %dh' $((s/86400)) $((s%86400/3600)); elif [ "$s" -ge 3600 ]; then printf '%dh %dm' $((s/3600)) $((s%3600/60)); elif [ "$s" -ge 60 ]; then printf '%dm' $((s/60)); else printf '%ds' "$s"; fi; }
+# term_dim cols|lines: asked of the terminal itself, as $(…) leaves tput a pipe and macOS's answers terminfo's 80 (#1184);
+# never empty, an empty width read as --cols -1 left the status silent (#1030).
+term_dim() {
+  local s t v; s=$(stty size 2>/dev/null </dev/tty)
+  if [ "$1" = cols ]; then t=${s#* }; v=${COLUMNS:-}; else t=${s%% *}; v=${LINES:-}; fi
+  for v in "$t" "$v" "$(tput "$1" 2>/dev/null)"; do [[ "$v" =~ ^[0-9]+$ ]] && [ "$v" -gt 1 ] && { echo "$v"; return; }; done
+  if [ "$1" = cols ]; then echo 80; else echo 24; fi
+}
+term_cols() { term_dim cols; }
+hhmm() { local t; [ -n "${1:-}" ] && t=$(epoch_of "$1") && { date -d "@$t" +%H:%M:%S 2>/dev/null || date -r "$t" +%H:%M:%S 2>/dev/null; }; }
+# The window's quiet state, from the seconds its screen has not changed (#984), in short words at the first line's right
+# end (#730): live, updated 2m ago, quiet 5m (yellow), no updates 12m (red).
+quiet_state() {
+  local q=${1:-0}
+  if [ "$q" -ge 600 ]; then printf '%s' "${RED}no updates $(span "$q")${RST}"
+  elif [ "$q" -ge 180 ]; then printf '%s' "${YEL}quiet $(span "$q")${RST}"
+  elif [ "$q" -ge 60 ]; then printf '%s' "${GRN}updated $(span "$q") ago${RST}"
+  else printf '%s' "${GRN}live${RST}"; fi
+}
+
+# -l: every deployment's dispatcher from its crontab line or LaunchAgent, this one's alone with none installed: #111
+if [ "${1:-}" = "-l" ]; then
+  # #2127: the schedule's one reader; its !! lines on stderr as they come. A schedule with no tagged line is this deployment's alone.
+  ROWS=$(node "$HERE/../dispatch.mjs" --schedule 2>/dev/null | node "$HERE/schedule-line.mjs" --list)
+  [ $? -eq 3 ] && ROWS="${DEPLOYMENT:--}"$'\t'"$(dirname "$(dirname "$HERE")")"
+  FOUND=0; SEEN=" "
+  while IFS=$'\t' read -r D SYS; do
+    [ -n "$SYS" ] || continue
+    [ "$D" = - ] && D=""
+    for SOCK in "rt-trains${D:+-$D}" "ratio-trains${D:+-$D}"; do
+      [[ "$SEEN" == *" $SOCK "* ]] && continue
+      SEEN+="$SOCK "
+      for T in $(tmux -L "$SOCK" ls -F '#{session_name}' 2>/dev/null | sed -n 's/^train-\([0-9][0-9]*\)$/\1/p'); do
+        FOUND=1
+        echo "${D:-the first deployment} · train #$T: RT_DEPLOYMENT=$D $(printf '%q' "$SYS/train/watch/train-watch") $T   (to type into it: tmux -L $SOCK attach -t train-$T; leave with Ctrl+b, then d; Ctrl+C interrupts the conductor)"
+      done
+    done
+  done <<<"$ROWS"
+  [ "$FOUND" = 1 ] || echo "no train windows are open"
+  exit 0
+fi
+PINNED=${1:-}; MODE=${2:-}
+if [ "$PINNED" = "-s" ]; then PINNED=""; MODE=-s; fi
+[ -z "$PINNED" ] || [[ "$PINNED" =~ ^[0-9]+$ ]] || { echo "usage: train-watch [<train number>] [-s] | -l" >&2; exit 64; }
+N=$PINNED
+if [ -z "$N" ]; then N=$(pick); fi
+FNOTE=$(cat "$FOLLOWNOTE" 2>/dev/null)
+[ -n "$N" ] || { echo "no train is running: no conductor window, no dispatcher lock, and no train or heartbeat in the snapshot${FNOTE:+; $FNOTE}"; exit 1; }
+
+# ---- the snapshot ----
+if [ "$MODE" = "-s" ] || [ ! -t 1 ]; then
+  if live "$N"; then tm capture-pane -p -e -t "=train-$N:" | grep -v '^[[:space:]]*$' | tail -n 40; exit 0; fi
+  read_view "$N"
+  if [ -n "$HAND" ]; then echo "${WHOSE}train #$N: run by hand: no conductor window (its heartbeat is the liveness signal): this is the snapshot's record, read $(date +%H:%M:%S)"
+  else echo "${WHOSE}train #$N: no conductor is running (no window train-$N): this is the snapshot's record, read $(date +%H:%M:%S)"; fi
+  # why this train (#1215): `no train running · last: …`, or the journal could not be read
+  [ -n "$FNOTE" ] && echo "$FNOTE"
+  [ -n "$OWAIT" ] && echo "${OWAIT}${OLINK:+ · $OLINK}"
+  [ -n "$SNAPNOTE" ] && echo "$SNAPNOTE"
+  # the bar (#1012), as wide as this terminal less the indent: 80 when it has none. It is printed under the
+  # car table, where the live view draws it too.
+  COLS=$(term_cols)
+  OUT=$(node "$HERE/train-status-brief.mjs" "$N" --cols $((COLS - 1)) --snapshot "$SNAPSHOT" 2>/dev/null) || OUT=""
+  [ -n "${HB_AT:-}" ] && echo "last heartbeat $(hhmm "$HB_AT") ($(span "$(since_s "$HB_AT")") ago): ${HB_LINE}"
+  [ -n "$OUT" ] || { echo "the train's status could not be read"; exit 1; }
+  while IFS=$'\t' read -r TAG REST; do
+    case "$TAG" in
+      NOW) NOWLINE=$REST ;; SINCE) SINCE=$REST ;; UPDATED) UPDATED=$REST ;;
+      STALE) echo " $REST" ;; HEADER) echo " $REST" ;; CAR) IFS=$'\t' read -r _ ISSUE CELLS <<<"$REST"; echo " ${ISSUE}${CELLS}" ;; CODEX|RAILGUN) echo " $REST" ;;
+    esac
+  done <<<"$OUT"
+  sed -n 's/^BAR\t/ /p' <<<"$OUT"
+  echo "${NOWLINE:-}${SINCE:+ · in this state for $(span "$(since_s "$SINCE")")}${UPDATED:+ · snapshot written $(hhmm "$UPDATED")${SNAPBY:+ by $SNAPBY}}"
+  exit 0
+fi
+
+# ---- the live view ----
+E=$'\e'; RST="$E[0m"; DIM="$E[2m"; BOLD="$E[1m"; GRN="$E[32m"; YEL="$E[33m"; RED="$E[31m"; CYN="$E[36m"
+STATUSOUT="$TMP/status"; : > "$STATUSOUT"
+# The train's own **Weekly window:** line (#1196), as the gate reads it: `signal.mjs --weekly-window <N>`'s one word.
+WEEKLYOUT="$TMP/weekly"; : > "$WEEKLYOUT"
+BAR_COLS=""
+# A new train is read afresh: its status now, its screen's changes counted from now.
+start_helpers() { LAST_STATUS=0; LAST_WEEKLY=0; WATCH_FROM=$(date +%s); LAST_CHANGE=""; }
+stop_helpers() { : > "$STATUSOUT"; : > "$WEEKLYOUT"; }
+cleanup() { printf '%s' "$E[?7h$E[?25h"; tput rmcup 2>/dev/null; rm -rf "$TMP"; }
+trap cleanup EXIT; trap 'exit 0' INT TERM
+# A new version restarts the view (rt#421): bash read this file once, and the tick moves its checkout. An unreadable
+# HEAD is no change. exec skips the EXIT trap, so cleanup runs first.
+checkout() { git -C "$HERE" rev-parse -q --verify HEAD 2>/dev/null; }
+STARTED_AT=$(checkout)
+restart_if_moved() {
+  local at; at=$(checkout) || return 0
+  [ -n "$STARTED_AT" ] || { STARTED_AT=$at; return 0; }
+  [ "$at" = "$STARTED_AT" ] && return 0
+  cleanup; trap - EXIT; exec bash "$SELF" "${ARGS[@]}"
+}
+tput smcup 2>/dev/null; printf '%s' "$E[?25l$E[?7l"   # own screen, hidden cursor, long lines are clipped, not wrapped
+start_helpers
+
+# colour by a percentage; $1 = value, $2 = "high is bad" (1) or "low is bad" (0)
+col() { local v=${1%.*}; if [ "${2:-1}" = 1 ]; then if [ "$v" -ge 85 ]; then printf '%s' "$RED"; elif [ "$v" -ge 60 ]; then printf '%s' "$YEL"; else printf '%s' "$GRN"; fi
+        else if [ "$v" -le 10 ]; then printf '%s' "$RED"; elif [ "$v" -le 30 ]; then printf '%s' "$YEL"; else printf '%s' "$GRN"; fi; fi; }
+bar() { local v=${1%.*} w=${2:-14} i f=0 out=""; [ "$v" -lt 0 ] && v=0; [ "$v" -gt 100 ] && v=100; f=$(( v * w / 100 ))
+        for ((i=0;i<w;i++)); do if [ $i -lt $f ]; then out+="█"; else out+="░"; fi; done; printf '%s' "$out"; }
+# The conductor's pane is a fixed 200 columns (dispatch.mjs opens it so); a sentence that wrapped there becomes
+# two SEPARATE rows once captured, and this view's own narrower width never re-joins them — so a wrapped
+# continuation shows as an orphan line with no visible link to the one above it. Best-effort, not exact: a row
+# with no leading bullet glyph whose first letter is lowercase is a continuation (prose only restarts lowercase
+# mid-sentence); joined back onto the previous row with one space. A row starting with a capital or a glyph is
+# always kept on its own line, which is also how Claude Code's own sub-detail lines ("Ran 3 shell commands")
+# read, so those are never merged away.
+# A row that opens with a colour code (tmux capture -e) is read past it (#991, Gemini GK1 on #992): the codes
+# are taken off for the two tests only, and the row is joined with its codes, its leading spaces dropped (#995 G2).
+reflow_pane() { awk '
+  function bare(s,   t) { t = s; gsub(/\033\[[0-9;]*[A-Za-z]/, "", t); return t }
+  function isbullet(s) { return bare(s) ~ /^[[:space:]]*[●○⁂▶✅❌⎿└┗L]/ }
+  function lower(s,   t) { t = bare(s); sub(/^[[:space:]]+/, "", t); return t ~ /^[a-z]/ }
+  NR == 1 { buf = $0; next }
+  { if (isbullet($0) || !lower($0)) { print buf; buf = $0 } else { t = $0; pre = ""; while (match(t, /^\033\[[0-9;]*[A-Za-z]/)) { pre = pre substr(t, 1, RLENGTH); t = substr(t, RLENGTH + 1) } sub(/^[[:space:]]+/, "", t); buf = buf " " pre t } }
+  END { if (NR > 0) print buf }
+'; }
+
+# The bar's dots, in the car table's own colours (the owner, 2026-10-15: "закрытые кружочки - зеленые всегда, те,
+# которые наполовину - желтые, консистентность чтобы была"): ● done green, ◐ under way yellow (the phase now, for every stage: #1652), ○ still to come
+# and — not needed dim, ? unreadable red. The stage names stay plain, so the colour is the state and nothing
+# else; the manual stage's icons keep their own, and the dot beside each says how that step stands.
+paint_bar() { sed -e "s/●/${GRN}●${RST}/g" -e "s/◐/${YEL}◐${RST}/g" -e "s/○/${DIM}○${RST}/g" -e "s/—/${DIM}—${RST}/g" -e "s/?/${RED}?${RST}/g"; }
+
+# A text without its colour codes. @stdin the text
+strip_codes() { sed "s/$E\[[0-9;]*[A-Za-z]//g"; }
+# Whether a reading is under its reserve, unrounded as the gate compares it (9.5 is under 10).
+below() { awk -v p="$1" -v r="$2" 'BEGIN { exit !(p < r) }'; }
+# The pane's last output (#1279): the snapshot's moment, or a change this view saw since, whichever is newer; with
+# neither, when this view began to watch the train.
+last_active() {
+  local a=${LAST_CHANGE:-0} s=""
+  [ -n "$ACTIVE_AT" ] && s=$(epoch_of "$ACTIVE_AT") && [ "$s" -gt "$a" ] && a=$s
+  [ "$a" -gt 0 ] || a=$WATCH_FROM
+  echo "$a"
+}
+# A usage reading over 15 minutes old says its age: the gate refreshes it only while it runs.
+read_age() { local s; s=$(since_s "${1:-}"); [ -n "$s" ] && [ "$s" -ge 900 ] && printf '%s' "${DIM} (read $(span "$s") ago)${RST}"; return 0; }
+window_said() { if [ -n "$3" ]; then printf '%s' "${DIM}none on this plan${RST}"; elif [ -z "$1" ]; then printf '%s' "${DIM}not read${RST}"; else printf '%s' "$(col "$1" 0)$(bar "$1" 12) ${1}%${RST}${DIM} resets in $(span $(( $(epoch_of "$2" || echo "$NOW") - NOW )))${RST}"; fi; }
+# Why a train is delayed by a usage window (#1196), or nothing when no window holds it: sets WHY. The figures
+# are the gate's reading (W5V, WKV), the reserves the gate's own line (R5, RW: a number; RW empty with the weekly check off), and the
+# weekly line the train's (WEEKLY: `ignored`, `default`, `other …`, `unreadable: …`, or empty before its first
+# read). No reserve is typed here (the owner, 2026-10-17: the limits may change). "Waits for the reset" only when
+# the gate really waits: a train whose line says `ignored` passes the weekly reserve, and is still `delayed`,
+# because the stop happened, with the authority it passes on.
+window_why() {
+  WHY=""
+  if [ -n "$W5V" ] && [ -n "$R5" ] && below "$W5V" "$R5"; then
+    WHY="5-hour ${W5V}% < ${R5}% reserve: the next car waits for the reset"
+  elif [ -n "$WKV" ] && [ -n "$RW" ] && below "$WKV" "$RW"; then
+    case "$WEEKLY" in
+      ignored) WHY="weekly ${WKV}% < ${RW}% reserve · authority to pass: business decision on a guardrail exception (Weekly window: ignored); the 5-hour window still holds" ;;
+      "") WHY="weekly ${WKV}% < ${RW}% reserve (reading the train's Weekly window line…)" ;;
+      *) WHY="weekly ${WKV}% < ${RW}% reserve: the next car waits for the reset" ;;
+    esac
+  fi
+}
+
+read_status() {
+  NOWLINE="reading the train's status…"; FAILINGLINE=""; HEADERLINE=""; CODEXLINE=""; RGLINE=""; READ=""; UPDATED=""; STALELINE=""; SINCE=""; CLOSEDCARS=""; CAR_ROWS=(); BAR_ROWS=()
+  while IFS=$'\t' read -r TAG REST; do
+    case "$TAG" in NOW) NOWLINE=$REST ;; FAILING) FAILINGLINE=$REST ;; SINCE) SINCE=$REST ;; READ) READ=$REST ;; UPDATED) UPDATED=$REST ;; HEADER) HEADERLINE=$REST ;; CODEX) CODEXLINE=$REST ;; RAILGUN) RGLINE=$REST ;; STALE) STALELINE=$REST ;; CAR) CAR_ROWS+=("$REST") ;; CLOSED) CLOSEDCARS=$REST ;; BAR) BAR_ROWS+=("$REST") ;; esac
+  done < "$STATUSOUT"
+}
+
+# The frame's lines, tagged for train-frame.mjs (#730), which lays them out for the terminal's width and height: the
+# header (the first line with the live state at its right end, the gauges, the usage windows, the tokens and the bar
+# under them), the train's status, its car table, and the conductor's pane tail. It reads the loop's readings.
+compose() {
+  local ROW STATE ISSUE CELLS SC CONDUCTOR SHORT
+  if [ "$LIVE" = 1 ]; then
+    CONDUCTOR="window open $(span "$UPS") · conductor $(printf '%.0f' "$CPU")% cpu, $((RSS / 1024)) MB"; SHORT="$(span "$UPS") · $(printf '%.0f' "$CPU")% · $((RSS / 1024)) MB"
+  elif [ -n "$HAND" ]; then CONDUCTOR="run by hand: no conductor window"; SHORT="run by hand"
+  else CONDUCTOR="no conductor is running"; SHORT="no conductor"; fi
+  printf 'HEAD\ttitle\t%s\n' "${BOLD}${CYN} 🚅 ${WHOSE}train #$N${RST}"
+  printf 'HEAD\tlabel\t%s\n' "${LB} ${LABEL} ${RST}"
+  [ -n "$WHY" ] && printf 'HEAD\twhy\t%s\n' "${LC}${WHY}${RST}"
+  printf 'HEAD\tclock\t%s\n' "${DIM}$(date +%H:%M:%S)${RST}"
+  printf 'HEAD\tconductor\t%s\t%s\n' "${DIM}${CONDUCTOR}${RST}" "${DIM}${SHORT}${RST}"
+  [ -n "$VERSIONS" ] && printf 'HEAD\tversions\t%s\n' "$VERSIONS"
+  [ "$LIVE" = 1 ] && printf 'HEAD\tstate\t%s\n' "$(quiet_state "$QUIET")"
+  printf 'LINE\t%s\n' " cpu $(col "$LP" 1)$(bar "$LP" 12) ${L1}${RST}${DIM} (${L5}, ${L15}) on $CORES cores${RST}"$'\x1f'"mem $(col "$MP" 1)$(bar "$MP" 12) $((MU / 1024)).$((MU % 1024 * 10 / 1024))G${RST}${DIM}/$((MT / 1024))G${RST}"
+  if [ -n "$W5V$W5N" ]; then printf 'LINE\t%s\n' " 5h left $(window_said "$W5V" "$W5R" "$W5N")$(read_age "$WREAD")"$'\x1f'"week $(window_said "$WKV" "$WKR" "$WKN")"
+  else printf 'LINE\t%s\n' " ${DIM}usage windows: ${WINWHY:-the snapshot carries none yet}${RST}"; fi
+  printf 'LINE\t%s\n' " ${CYN}tokens${RST} ${COST:-the snapshot carries no spend yet}"
+  # the whole train as one bar (#1012), under the tokens (#730): ● done ◐ under way ○ to come — not needed ? unreadable
+  for ROW in "${BAR_ROWS[@]}"; do printf 'LINE\t%s\n' " $(paint_bar <<<"$ROW")${RST}"; done
+  if [ "$LIVE" = 0 ]; then
+    local HC=$YEL; [ -n "$HAND" ] && HC=$DIM
+    if [ -n "${HB_AT:-}" ]; then printf 'LINE\t%s\n' " ${HC}last heartbeat $(hhmm "$HB_AT"), $(span "$(since_s "$HB_AT")") ago${RST}${DIM}: ${HB_LINE}${RST}"
+    else printf 'LINE\t%s\n' " ${YEL}no heartbeat recorded for train #$N${RST}"; fi
+  fi
+  printf 'RULE\n'
+  printf 'ROW\t%s\n' " ${DIM}${READS}${RST}"
+  printf 'ROW\t%s\n' " ${BOLD}${NOWLINE}${RST}${DIM}${INSTATE}${RST}"
+  # a reviewer that keeps failing, and why (#736), right above the car table
+  [ -n "$FAILINGLINE" ] && printf 'ROW\t%s\n' " ${YEL}✗ reviewers failing: ${FAILINGLINE}${RST}"
+  [ -n "$HEADERLINE" ] && printf 'CUT\t%s\n' " ${DIM}${HEADERLINE}   (a reviewer's cell: kept/real/false; close-out: kept at the train's close-out (C Codex, L Claude, A DeepSeek); railgun: code lines an hour, GO → ready, live until ready)${RST}"
+  printf 'TABLE\n'
+  for ROW in "${CAR_ROWS[@]}"; do
+    IFS=$'\t' read -r STATE ISSUE CELLS <<<"$ROW"
+    # running: the conductor's heartbeat holds the car (#984); running?: that heartbeat is over 25 minutes old.
+    case "$STATE" in merged|live) SC=$GRN ;; open|running) SC=$YEL ;; "running?") SC=$RED ;; *) SC=$DIM ;; esac
+    printf 'CAR\t%s\t%s\t%s\n' "$STATE" "${ISSUE//[!0-9]/}" " ${SC}${ISSUE}${RST}${CELLS}"
+  done
+  printf 'CLOSED\t%s\n' "$CLOSEDCARS"
+  [ -n "$CODEXLINE" ] && printf 'ROW\t%s\n' " ${CYN}${CODEXLINE}${RST}"
+  # the train's live speed (#1086): its wall clock and its peak of cars at once beside it; shown, never a target.
+  [ -n "$RGLINE" ] && printf 'ROW\t%s\n' " ${DIM}${RGLINE}${RST}"
+  printf 'RULE\n'
+  if [ "$LIVE" = 1 ]; then printf 'PANEW\t%s\n' "$PANEW"; [ -n "$PANE" ] && printf '%s\n' "$PANE" | sed 's/^/TAIL\t/'
+  elif [ -n "$HAND" ]; then printf 'LINE\t%s\n' " ${DIM}run by hand: no conductor window; its heartbeat is the liveness signal.${RST}"
+  else printf 'LINE\t%s\n' " ${DIM}no conductor window: start one with the dispatcher, or follow the train by hand (its issue has the plan).${RST}"; fi
+}
+
+LAST_SUM=""; NOW=$(date +%s); PAGE=0
+while true; do
+  restart_if_moved
+  NOW=$(date +%s)
+  # Following (no train pinned): when the train to follow changes, it takes the view over. The snapshot is a local
+  # file, so it is read every frame: a train that starts or arrives is followed at the tick that wrote it.
+  if [ -z "$PINNED" ]; then
+    NEXT=$(pick)
+    if [ -n "$NEXT" ] && [ "$NEXT" != "$N" ]; then
+      stop_helpers; N=$NEXT; LAST_SUM=""; PAGE=0; start_helpers
+    fi
+  fi
+  if live "$N"; then LIVE=1; else LIVE=0; fi
+  # The versions line (#1745), top right, as the snapshot carries it (#1857): it names the RUNNING train, which may
+  # differ from the one watched (the header says that one). Plain there; a dispatcher behind main is red here.
+  read_view "$N"
+  [ -n "$VERSIONS" ] && VERSIONS=$(sed "s/\(dispatcher [^·]*✗ [^·]* behind\)/${RED}\1${RST}/" <<<"$VERSIONS")
+
+  # the train's status from the snapshot (cars, reviewers' kept/real/false, rounds; #835), in the background; it reads no GitHub (#1280).
+  # The bar is laid out for this width (#1012): a new width (the phone turned) reads it again now, not in a minute.
+  # The frame stays out of the terminal's last column (#730), where a row's own erase would take its last character.
+  COLS=$(( $(term_cols) - 1 )); if [ "$COLS" != "$BAR_COLS" ]; then BAR_COLS=$COLS; LAST_STATUS=0; fi
+  # The temporary name is taken once, inside the subshell (#1042, Codex C8): a `$BASHPID` in node's own redirection
+  # is expanded in the child bash forks to run node, so the file written and the file moved were two different ones.
+  if [ $((NOW - LAST_STATUS)) -ge 60 ]; then LAST_STATUS=$NOW; ( T="$STATUSOUT.$BASHPID"; node "$HERE/train-status-brief.mjs" "$N" --cols $((COLS - 1)) --snapshot "$SNAPSHOT" > "$T" 2>/dev/null && mv "$T" "$STATUSOUT"; rm -f "$T" ) >/dev/null 2>&1 & fi
+
+  if [ "$LIVE" = 1 ]; then
+    PANE=$(tm capture-pane -p -e -t "=train-$N:" 2>/dev/null | grep -v '^[[:space:]]*$' | reflow_pane)
+    SUM=$(printf '%s' "$PANE" | cksum | cut -d' ' -f1)
+    if [ "$SUM" != "$LAST_SUM" ]; then [ -n "$LAST_SUM" ] && LAST_CHANGE=$NOW; LAST_SUM=$SUM; fi
+    QUIET=$((NOW - $(last_active)))
+    PP=$(tm display -p -t "=train-$N:" '#{pane_pid}' 2>/dev/null); read -r CPU RSS < <(ps -o pcpu=,rss= -p "$PP" 2>/dev/null || echo "0 0")
+    UP=$(tm display -p -t "=train-$N:" '#{session_created}' 2>/dev/null); UPS=$(( ${UP:+$NOW - UP} ))
+    PANEW=$(tm display -p -t "=train-$N:" '#{pane_width}' 2>/dev/null)
+  else
+    PANE=""; QUIET=0; CPU=0; RSS=0; UPS=0; PANEW=""
+  fi
+
+  if [ -r /proc/loadavg ]; then
+    read -r L1 L5 L15 _ < /proc/loadavg; CORES=$(nproc)
+    read -r MT MU < <(free -m | awk '/^Mem:/{print $2, $3}')
+  else
+    read -r L1 L5 L15 CORES MT MU < <(node -e 'const os = require("os"); const mb = (b) => Math.floor(b / 1048576); console.log(...os.loadavg().map((l) => l.toFixed(2)), os.availableParallelism(), mb(os.totalmem()), mb(os.totalmem() - os.freemem()))')
+    # #258: freemem leaves out the file cache and inactive pages; Activity Monitor's used is app memory, wired and compressed.
+    VMU=$(vm_stat 2>/dev/null | awk '/page size of/{ps=$8} /^Pages wired down/{w=$4} /^Pages occupied by compressor/{c=$5} /^Anonymous pages/{a=$3} /^Pages purgeable/{p=$3} /^Pages active/{act=$3} END{if (ps) printf "%d", ((a != "" ? a - p : act) + w + c) * ps / 1048576}')
+    MU=${VMU:-$MU}
+  fi
+  LP=$(awk -v l="$L1" -v c="$CORES" 'BEGIN{printf "%d", l*100/c}'); MP=$((MU * 100 / MT))
+
+  # The figures and the reserves are the snapshot's (read_view), never a number of this view's (#1196).
+  # Under the weekly reserve, the train's own Weekly window line is read the gate's way, every 5 minutes, in the
+  # background like the reads above; at no other time does this view ask GitHub for it.
+  if [ -n "$WKV" ] && [ -n "$RW" ] && below "$WKV" "$RW" && [ $((NOW - LAST_WEEKLY)) -ge 300 ]; then LAST_WEEKLY=$NOW; ( T="$WEEKLYOUT.$BASHPID"; node "$HERE/../signal.mjs" --weekly-window "$N" > "$T" 2>/dev/null; mv "$T" "$WEEKLYOUT" ) >/dev/null 2>&1 & fi
+  WEEKLY=$(head -n 1 "$WEEKLYOUT" 2>/dev/null)
+
+  # the car table: one line per car, state-coloured, each reviewer's kept/real/false and the title, pipe-
+  # separated (never column-padded: an emoji's terminal width varies by font, so byte-count padding would
+  # misalign). Built once per redraw from the brief's cached file, tagged (train-status-brief.mjs).
+  read_status
+
+  # the train's label (the owner, 2026-10-13). [on time]: it is moving, or it has arrived (a manual step left for
+  # after the release does not change that). [delayed]: it waits for a person (a dialog in its window) or for
+  # a usage window under its reserve (window_why, #1196: with the reason, and the authority it passes on when its
+  # Weekly window line says ignored). [incident]: anything else that stopped it, read here as 30 minutes with no
+  # change on its screen while it is not done. [no conductor] (#971): no window runs it, so nothing here moves by
+  # itself. Read from this view's own signals and the train's Weekly window line; it writes nothing.
+  TAILTXT=$(printf '%s' "$PANE" | tail -n 12 | sed "s/$E\[[0-9;]*[A-Za-z]//g")
+  LABEL="on time"; LC=$GRN; WHY=""
+  FNOTE=$(cat "$FOLLOWNOTE" 2>/dev/null)
+  # why this train (#1215), when train-follow.mjs said: `no train running · last: …`, or the journal is unreadable
+  # #1875: what the train waits on the owner for comes first; a train no dispatcher started is run by hand, in grey.
+  if [ -n "$OWAIT" ]; then LABEL="waits for you"; LC=$YEL; WHY="${OWAIT}${OLINK:+ · $OLINK}"
+  elif [ "$LIVE" = 0 ] && [ -n "$HAND" ]; then LABEL="run by hand"; LC=$DIM; WHY="no conductor window: its heartbeat is the liveness signal"; [ -n "$FNOTE" ] && WHY=$FNOTE
+  elif [ "$LIVE" = 0 ]; then LABEL="no conductor"; LC=$YEL; WHY="no window runs train #$N: the snapshot's record only, nothing here moves by itself"; [ -n "$FNOTE" ] && WHY=$FNOTE
+  elif grep -qE 'Enter to confirm|Esc to cancel|\(y/n\)|Do you want to |❯ ?[0-9]+\.' <<<"$TAILTXT"; then LABEL="delayed"; LC=$YEL; WHY="it waits for an answer in its window"
+  elif grep -qiE 'hit your (session|usage|weekly) limit|usage limit reached|session limit' <<<"$TAILTXT"; then LABEL="delayed"; LC=$YEL; WHY="it waits for the usage limit to reset"
+  elif window_why && [ -n "$WHY" ]; then LABEL="delayed"; LC=$YEL
+  elif [[ "$NOWLINE" != "Now: done"* ]] && [ "$QUIET" -ge 1800 ]; then LABEL="incident"; LC=$RED; WHY="no change on its screen for $(span "$QUIET")"
+  fi
+
+  # the label itself: a filled block, black on the label's colour (the owner's dark theme)
+  case "$LABEL" in delayed|"no conductor"|"waits for you") LB="$E[30;43m" ;; incident) LB="$E[30;41m" ;; "run by hand") LB="$E[30;47m" ;; *) LB="$E[30;42m" ;; esac
+
+  # when each figure was read (#971 item 6)
+  READS=""; [ -n "$READ" ] && READS="journal read $(hhmm "$READ") ($(span "$(since_s "$READ")") ago)"
+  [ -n "$UPDATED" ] && READS+="${READS:+ · }snapshot written $(hhmm "$UPDATED") ($(span "$(since_s "$UPDATED")") ago)${SNAPBY:+ by $SNAPBY}"
+  [ -n "$READS" ] || READS="the status has not been read yet"
+  [ -n "$SNAPNOTE" ] && READS+="${RST} · ${YEL}${SNAPNOTE}${RST}${DIM}"
+  [ -n "$STALELINE" ] && READS+="${RST} · ${YEL}${STALELINE}${RST}${DIM}"
+  INSTATE=""; [ -n "$SINCE" ] && INSTATE=" · in this state for $(span "$(since_s "$SINCE")") (since $(hhmm "$SINCE"))"
+
+  ROWS=$(term_dim lines); [ "$ROWS" -gt 5 ] || ROWS=24
+  # The frame (#730), laid out for this terminal's width and height, its last row the footer's. Should the layout fail,
+  # the lines are drawn as they are, never a blank screen.
+  compose > "$TMP/frame"
+  node "$HERE/train-frame.mjs" --cols "$COLS" --rows $((ROWS - 1)) --page "$PAGE" < "$TMP/frame" 2>/dev/null || { printf '%s' "$E[H"; sed -n 's/^[A-Z]*\t//p' "$TMP/frame" | head -n $((ROWS - 1)) | sed "s/\$/$E[K/"; printf '%s' "$E[J"; }
+  # the same line as the window's title (OSC 0), so it shows on the terminal's tab while the window is behind others
+  [ -n "$VERSIONS" ] && printf '%s' "$E]0;$(strip_codes <<<"$VERSIONS")"$'\a'
+  printf '%s' "$E[$((ROWS))H${DIM} q quit · n/p pages · it only reads${RST}$E[K"
+  # One refresh every 5 seconds, not twice a second: the half-second loop asked tmux, /proc and ps often enough to
+  # get in the way of the dispatcher's own polling. A keypress still returns at once, so q quits without the wait.
+  # n and p turn the pages of unfinished cars a short terminal cannot hold at once (#730).
+  read -rsn1 -t 5 KEY && case "$KEY" in q) exit 0 ;; n) PAGE=$((PAGE + 1)) ;; p) PAGE=$((PAGE - 1)) ;; esac
+done

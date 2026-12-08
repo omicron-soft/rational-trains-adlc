@@ -1,0 +1,44 @@
+{
+  "name": "rational-trains",
+  "private": true,
+  "description": "Rational Trains, the system that builds and ships this repository's product: the conductor, the release queue, the reviewers, the quality journal and its names (lib/). Outside the pnpm workspace; it has no runtime dependency. Its devDependencies serve its own repository alone, where a developer runs npm install: eslint for its 800-line check (ci/static/rt-max-lines.mjs) and, with eslint-plugin-sonarjs, for the lint of its own code by eslint.factory.config.mjs (ci/static/eslint.mjs, #880) and espree for the comment-only check (ci/static/comment-only.mjs), which a product runs from its own app, @babel/parser for the tests of quality/tile-check.mjs only, @modelcontextprotocol/client (pinned) for the status server's protocol test only (cloud-reviewer/test/status-mcp.test.mjs, #834), jscpd (pinned) for the duplication check of the system's own code by .jscpd.json (ci/static/jscpd.mjs, #878), knip (pinned) for the unused files, exports and dependencies of the system's own code by knip.config.mjs (ci/static/knip.mjs, #881), dependency-cruiser (pinned) for the import cycles of the system's own code by .dependency-cruiser.cjs (ci/static/depcruise.mjs, #882), and typescript with @types/node for rt-tsc's type check of the system's own code (ci/static/rt-tsc.mjs, tsconfig.json) and dependency-cruiser's parser, which runs in this repository alone. A product never installs them: the plugin ships without test/, and a product's static lanes run from its own tree. See README.md here, and the product's Working in the repo page (#948, #950, #1612).",
+  "type": "module",
+  "license": "FSL-1.1-ALv2",
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "rt-ambulance": "./train/ambulance.mjs",
+    "rt-heartbeat": "./train/heartbeat.mjs",
+    "rt-lane-budget": "./train/lane-budget.mjs",
+    "rt-preview-verify": "./train/preview-verify.mjs",
+    "rt-release-queue": "./train/release-queue.mjs",
+    "rt-settings": "./train/settings.mjs",
+    "rt-train-release": "./train/train-release.mjs",
+    "rt-versions": "./train/versions.mjs",
+    "rt-car-report": "./cloud-reviewer/car-report.mjs",
+    "rt-claude-pr": "./cloud-reviewer/claude-pr.mjs",
+    "rt-cloud-run": "./cloud-reviewer/cloud-run.mjs",
+    "rt-codex-pr": "./cloud-reviewer/codex-pr.mjs",
+    "rt-codex-train": "./cloud-reviewer/codex-train.mjs",
+    "rt-deepseek-train": "./cloud-reviewer/deepseek-train.mjs",
+    "rt-known-issue": "./cloud-reviewer/known-issue.mjs",
+    "rt-prod-verify": "./quality/prod-verify.mjs",
+    "rt-train-status": "./quality/train-status.mjs"
+  },
+  "devDependencies": {
+    "@babel/parser": "^7.29.9",
+    "@modelcontextprotocol/client": "2.4.0",
+    "@types/node": "^24.19.2",
+    "dependency-cruiser": "18.4.0",
+    "eslint": "^10.0.1",
+    "eslint-plugin-sonarjs": "4.2.2",
+    "espree": "^11.2.0",
+    "jscpd": "5.3.3",
+    "knip": "6.38.0",
+    "typescript": "5.9.3"
+  },
+  "overrides": {
+    "cross-spawn": "7.1.2"
+  }
+}

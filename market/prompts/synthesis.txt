@@ -1,0 +1,2 @@
+Below are {{n}} answers from a SYNTHETIC panel (LLM personas) to {{about}}. Synthesize them. Count yes/maybe/no per segment exactly from the data. Group objections and wishes by meaning, say how often each appears. Be critical; do not flatter the product. "questions_for_real_interviews": 8-10 questions to ask REAL waitlist people, aimed at what the synthetic panel cannot settle.
+{{answers}}

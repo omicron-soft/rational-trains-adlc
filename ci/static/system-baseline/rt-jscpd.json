@@ -1,0 +1,12 @@
+{
+  "tool": "rt-jscpd",
+  "mode": "off",
+  "note": "Off in the system's own repository since #878 (D2 of #889, the owner's go): jscpd measures this root with the same .jscpd.json and holds it in jscpd.json beside this file, so rt-jscpd would count the same clones twice. Its counts stay as they were, unheld. In a product it is not applicable (SYSTEM_ONLY). docs/designs/static-analysis/rt-jscpd.md.",
+  "rules": {
+    "duplicated-lines": 357
+  },
+  "reportOnly": {
+    "clones": "the ratchet holds the duplicated lines; two copies that grow into one longer copy are fewer clones and no less copied code",
+    "duplicated-tokens": "counted from #1714, never held here: Prettier skips rational-trains/ (.prettierignore), so no reformat moves the system's line count, and the duplicated lines stay the held rule"
+  }
+}

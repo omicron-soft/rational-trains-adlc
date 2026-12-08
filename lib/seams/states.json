@@ -1,0 +1,68 @@
+{
+  "description": "The state matrix (#454): for each state of envelope.schema.json, whether the adapter ran (executed), whether a result must say why (reason), what the journal records, and under each enforcement policy what the gate does and what the renderers show. Report-only changes an executed result only: an unexecuted state reads the same under both policies. docs/designs/product-seams.md has the table.",
+  "gates": {
+    "no-step": "the seam is not this product's: its step is removed",
+    "pass": "the step does not hold the car",
+    "wait": "the gate waits for the result, never passes it",
+    "hold": "the step runs again before the car may pass",
+    "fail": "the car does not pass"
+  },
+  "states": {
+    "absent": {
+      "executed": false,
+      "reason": false,
+      "journal": "nothing",
+      "enforce": { "gate": "no-step", "render": "hidden" },
+      "report": { "gate": "no-step", "render": "hidden" }
+    },
+    "disabled": {
+      "executed": false,
+      "reason": true,
+      "journal": "state and reason",
+      "enforce": { "gate": "pass", "render": "off by policy" },
+      "report": { "gate": "pass", "render": "off by policy" }
+    },
+    "not-applicable": {
+      "executed": false,
+      "reason": true,
+      "journal": "state and reason",
+      "enforce": { "gate": "pass", "render": "not applicable" },
+      "report": { "gate": "pass", "render": "not applicable" }
+    },
+    "pending": {
+      "executed": false,
+      "reason": false,
+      "journal": "state",
+      "enforce": { "gate": "wait", "render": "waiting" },
+      "report": { "gate": "wait", "render": "waiting" }
+    },
+    "passed": {
+      "executed": true,
+      "reason": false,
+      "journal": "state and payload",
+      "enforce": { "gate": "pass", "render": "green" },
+      "report": { "gate": "pass", "render": "green" }
+    },
+    "failed": {
+      "executed": true,
+      "reason": false,
+      "journal": "state and payload",
+      "enforce": { "gate": "fail", "render": "red" },
+      "report": { "gate": "pass", "render": "amber: reported, not enforced" }
+    },
+    "unavailable": {
+      "executed": false,
+      "reason": true,
+      "journal": "state and reason",
+      "enforce": { "gate": "fail", "render": "red" },
+      "report": { "gate": "fail", "render": "red" }
+    },
+    "cancelled": {
+      "executed": false,
+      "reason": true,
+      "journal": "state and reason",
+      "enforce": { "gate": "hold", "render": "grey" },
+      "report": { "gate": "hold", "render": "grey" }
+    }
+  }
+}

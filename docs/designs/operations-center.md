@@ -1,0 +1,652 @@
+# The Factory Center (the operations center, `train/ops/`)
+
+> **Status:** built · **Issue:** #1260
+
+One local page for the trains, the plan and the quality of a deployment, read from the **status MCP** alone, with two
+temporary sources beside it, each named below (#1260, #1253, [Discussion #1203](https://github.com/omicron-soft/rational-trains/discussions/1203)).
+It was built by hand on 2026-11-15 to 17 outside every repository and moved into the factory whole, its look and its
+tests with it. It writes nothing to the factory but the owner's message (**Send to the conductor**, below, through `train/say.mjs`): a drag or a ✓ on the page lives in that browser only.
+
+## Open it
+
+In Claude Code, **`/rational-trains:factory`** (the `factory` skill, #1261): it gives this project's address on the
+hub, `http://127.0.0.1:8787/d/<this deployment>/` (#1424; the first deployment's key is `first`), or starts the hub,
+detached, when none answers, and gives the address it prints. The proof's watch block and the install's finale name it
+beside `tw`. One project's server on its own, by hand, in the factory's own checkout:
+
+```
+node train/ops/server.mjs --product .
+```
+
+In a product, from its copy:
+
+```
+node rational-trains/train/ops/server.mjs --product .
+```
+
+Then open `http://127.0.0.1:8787/` (`--port <n>` for another port; `0` takes a free one, and the first line it prints
+names it). The server listens on **127.0.0.1 only**. A copy of the system that the product does not hold hands the
+product over to the product's own copy, as the status server does, and refuses a product with none (exit 2).
+
+### Every project at one address: the hub (#1416)
+
+One server per machine shows every project deployed on it, each served by its own copy:
+
+```
+node train/ops/hub.mjs                       # the factory's checkout
+node rational-trains/train/ops/hub.mjs       # a product's copy
+```
+
+Then open `http://127.0.0.1:8787/`: the list of the projects in the Factory Center's own look (`train/ops/hub.html`,
+read once at the hub's start: its palette, light or dark as the system is, the logo over a framed list), one row each
+with its name, its repository, its trains running and its red findings (a red pill above 0, `?` with the reason beside
+it when unknown) or the reason it cannot open, each linking to `/d/<deployment>/`, that project's own Factory Center
+(`/?d=<deployment>` opens one by link; the first deployment's key is `first`, a name no deployment may take). With
+exactly one project, and that one ready, `/` opens it at once (a 302 to `/d/<deployment>/`, #2091); `/?list` shows the
+list always. `--port <n>` takes another port, and `--product <checkout>` (any number of times) adds a checkout the schedule
+does not name; its state is read again at each 30 s refresh, and its deployment asked again, so a copy updated since
+the start shows its new release (#1457).
+
+- **Where it finds the projects.** The deployments are the state root (the first deployment, when it holds a snapshot)
+  and each folder of its `deployments/`; a deployment's checkout is the one its dispatcher's schedule line runs from
+  (`train/dispatch-cron.mjs`'s `readSchedule`: the crontab, or the LaunchAgents on macOS), the dispatcher's worktree at
+  `origin/main`, whose copy is the project's released one and whose settings are its primary checkout's. No remote is
+  read: a project outside GitHub is served the same. A deployment no line names is listed without a checkout. One whose
+  line runs a folder that is not there is `no-worktree` (#2092): the worktree was removed under its schedule, every tick
+  fails, and the cure is `rational-trains/train/dispatch.sh --install` from its primary checkout, in manual mode, never
+  `--product`; the list finds it again at its next 30 s read once the worktree is back.
+- **Its own copy, its own settings.** On the first request for a project the hub starts that copy's
+  `train/ops/server.mjs --product <checkout> --port 0 --hub <its pid>` from the checkout, reads the address it prints,
+  and proxies `/d/<deployment>/…` to it, the event stream included. The child's environment drops every setting the
+  registry names and every path that moves them (`RT_PRODUCT_ROOT`, `RT_LOCAL_SETTINGS_DIR`, `RT_INSTALL_ID`, the
+  dispatcher's state and checkout stand-ins), so a hub started in a shell of project A's opens project B with B's
+  snapshot, journal, name and install; the platform's names (`HOME`, `PATH`, …) stay. A child ends with the hub,
+  however the hub ended (`--hub`: it stops once that process is gone).
+- **Nothing for a project not opened**: no server, no MCP, no journal read. Each child defers its heavy reads while
+  none of its pages is open, as below.
+- **`GET /deployments.json`**: each project's key, deployment, name, repository (optional), checkout, state (`ready`,
+  `no-checkout`, `no-worktree`, `no-factory-center`, `older`) and why, whether its server runs, and the hub's last
+  restart of it (`restarted`: `at` and `why`, or null). The name and the repository are
+  what the project's own copy reports (`lib/config.mjs systemName` and `repo`, run in its checkout with its own
+  settings), never read from its files by the hub.
+- **A copy that cannot be opened is listed as such**: one with no `train/ops/server.mjs`, or one whose page still asks
+  for its files at the root (older than #1416, which made every URL of the page relative), opens on its own server
+  only.
+- **The same checks as the server** (#1371): the hub answers only its own `127.0.0.1:<port>` and `localhost:<port>`,
+  and a POST only from its own page or with no Origin; it rewrites the Host and Origin for the child it forwards to.
+- **A server behind its copy restarts by itself** (#1862). A server keeps the code it imported at its start, so a copy
+  updated under it serves the old code until it restarts. Each server reports what it loaded on `GET /code.json`: its
+  copy's `VERSION` and a hash of every file under its `train/ops/`, both read at its start, before its imports, and
+  `busy` while a refresh, the snapshot's writer, a journal read, a train's quality read or a to-do read runs, the ones a request starts and answers before they end included. Once a minute the hub reads the same two from
+  each running server's checkout; where either differs, and no request of that page is in flight (the hub counts the
+  ones it forwards, the event stream excepted) and the server is not busy, the hub ends that server, with one log line
+  naming the project and both versions (`<id>: restarting its Factory Center: it runs 0.7.45 (…), its copy is 0.7.46
+  (…)`). The next request starts the new code, and the page's event stream reconnects within 3 seconds. A server from
+  a copy older than `/code.json` is compared as the hub read its copy when it started it; a copy that cannot be read
+  is never a reason to restart.
+- **A server whose folder was made again, or whose MCP cannot import, restarts too** (#2092). On JN5 a project's
+  dispatcher worktree was removed and made again under its running server: the copy's code was the same, so the
+  check above saw nothing, while its status MCP answered `board`, `health` and others with an import error until the
+  whole hub was restarted. The hub keeps the system folder's identity (`dev`, `ino`, birth time) as it starts a
+  server; a folder removed and made again has another, even where its inode number comes back. The server counts its
+  MCP's answers that read as a failed import (Node's `Cannot find module` or `Cannot find package`): three in a row,
+  with no ok answer between them, set `broken` (`<tool>: <the error's first line>`) on `/code.json`, which an ok
+  answer clears. Under the same rules (nothing in flight, not busy) the hub restarts on either, with one log line
+  naming the cause: "its code folder was removed and made again (`<path>`)", "its status MCP fails to import its tools
+  (`<broken>`)". A folder not there now is never a reason; each of the two causes restarts one project at most once
+  every 10 minutes, so a copy that stays broken is not restarted every minute, and its next line says it is the
+  second. `/hub.json` names each project's last restart (`restarted`, beside `servers`), and so do the list's row and
+  the project page's header, for 10 minutes: "The hub restarted this page's server at 16:20: its code folder was
+  removed and made again".
+- **A server whose settings changed restarts too** (#2093). A server reads its settings once, at its start (its to-do
+  place, its direction), and its status MCP refuses journal tools once they change (#1951). The hub keeps the
+  fingerprint of the `rational-trains.env` a server started under (`settingsHash`: its path and a SHA-256 of its bytes,
+  the status MCP's guard's own), read before the spawn; under the same rules, once a minute, a new fingerprint restarts
+  it, "its settings changed (`<file>`)", at most once every 10 minutes. The same bytes rewritten, or a file that cannot
+  be read, restart nothing. A server on its own, with no hub, checks the same fingerprint every 3 seconds and on a change
+  restarts its status MCP and reads its to-do place and direction again. Either way, a `SETTINGS_MOVED` answer that
+  arrives first is mended by the server's MCP client: one restart of the MCP, after the old child has exited, however
+  many calls it refused, each of them asked again once; a second refusal reads "the settings changed while this server
+  ran: the hub restarts it within a minute (or Restart above)".
+- **The one handover after the update that brings #1862** (a release step): a hub started before it runs the old hub
+  code, which never restarts a server. Once the copy is updated, run, once, from the updated checkout,
+  `node rational-trains/train/ops/hub-address.mjs --hand-over` (`node train/ops/hub-address.mjs --hand-over` in the
+  factory's own checkout). It finds the running hub through its address file, reads the `--product` checkouts it was
+  started with (from `/proc`, or `ps` and `lsof` on macOS; a relative one against the hub's folder), stops it
+  (its servers stop with it), and starts this copy's hub, detached, on the same port with the same checkouts, so the
+  address and every browser's state on it stay. It prints one JSON line (`started`, `url`, `products`, `why`) and
+  exits 0 once the new hub listens. Exit 1 says why: no hub at the address file, or arguments it cannot read (the old
+  hub left running), a hub still running 15 seconds after its SIGTERM, or a new hub that did not start. After it, a project's copy updated later is
+  picked up by the restart above, with nothing to run.
+- **The hub is kept current as the watchdog is: a service of the machine** (#2011).
+  - **Its unit.** `train/systemd/rt-factory-center.service` runs the hub with `Restart=always` and
+    `RT_HUB_SUPERVISED=1`; on macOS a LaunchAgent, `software.omicron.rational-trains.hub`, run at load and kept alive.
+    `node rational-trains/train/machine.mjs --hub [--dry-run]` lays it, the wizard's machine step offers it (the command, for you to run), and the
+    0.8.0 update's machine step lays it on a machine that had none.
+  - **Its checkout.** The hub runs from the dispatcher's worktree of the deployment that laid it, which every update
+    moves; `<state root>/factory-hub-service.json` names that deployment, the port and the `--product` checkouts. The
+    install keeps the address and checkouts of the hub running then (read as the handover reads them; 8787 and none
+    without one): a hub started detached is stopped first, so the new one never meets its own port held. It waits up to
+    30 seconds for the supervised hub to answer there and list each checkout (`hub-address.mjs --served`). Another
+    deployment's update finds the hub supplied already and leaves it.
+  - **A failed install.** The unit's and the record's files, each unit's enabled and running state, and a detached hub
+    are put back as they were. The activation keeps the same files and states in its snapshot, so a later failure,
+    the record's included, puts them back too, and starts again the detached hub the install stopped, which the record
+    names (`detached`), from the activating copy. Within the update's machine step the hub comes last, once everything
+    else passed. A 0.7.x controller driving the first 0.8.0 update keeps no snapshot of them: where its own record
+    fails after the machine step, the supervised hub serves on from the rolled-back worktree, the next update lays
+    it again.
+  - **A hand-made `factory-center` unit.** One that runs a `hub.mjs` is stopped and disabled, its file kept. Its file
+    becomes `factory-center.service.bak` only after the activation's record, when no rollback can bring the old hub
+    back. A machine updated by a 0.7.x controller retires it at its next activation; `--hub` by hand retires it at once.
+  - **Its self-restart.** Every 20 seconds a supervised hub compares the code it started with (its `VERSION` and
+    `train/ops/`, as `/hub.json` reports it) against its checkout's. Where they differ and nothing of a page loads, it
+    ends its servers and exits 75. Loading means a request in flight through the hub or to its project list, a server
+    still starting, or one busy with work it answered before it ended (a refresh's `202`); the counts are read again
+    after the servers' answers. The service manager then starts the new code, on the same address. It exits once for
+    one change, and a hub started by hand never exits on new code. So a supervised hub that finds its port held by a
+    hub started by hand (one the band started while the service restarted it, say) stops that one and serves there;
+    where another supervised hub holds it, it exits 78, which the unit's `RestartPreventExitStatus` starts no more
+    (launchd, which has no such list, starts it again at most every 10 seconds).
+  - **An uninstall.** The uninstall of the deployment that supplies the hub moves it first to a surviving deployment's
+    worktree whose copy ships the unit, on the same address and checkouts. The last deployment's uninstall disables and
+    removes the unit or LaunchAgent.
+- **The Components line: what runs the current version** (#1865). The header says, in place of the one version,
+  `Rational Trains™ ✓ all on 0.7.46` when every component of this installation runs the copy on `main`, or
+  `⚠ 2 behind` otherwise; its hover has one line per component, its version and ✓, ⚠ or – (not applicable, with why).
+  The components are the copy on `main` (the reference), the primary checkout, the dispatcher's worktree, this
+  project's server, the hub, the watchdog's installed copy, the status MCP of each open session, and the host's own:
+  Claude Code's plugin (`lib/plugin-version.mjs`), read at the primary checkout, whose path a project-scope install
+  names, even when the snapshot is written from the dispatcher's worktree (#1951). Each is its own system folder's `VERSION`, never a product's release
+  version; the watchdog is ✓ when its files are main's bytes, ⚠ when they differ. One this installation lacks (no
+  dispatcher, no hub answering, no watchdog, no open session, no Claude Code on the machine or no scope enabling the
+  plugin) is not applicable and never counted; one that applies and cannot be read is ⚠, never ✓. The snapshot's
+  writer reads them (`rt-version.mjs readComponents`, the hub's `/hub.json`, which now names its own version and each
+  running server's) into `versions.components`, and one function (`core/components.mjs components`) makes the mark for
+  the header, `tw` and the pane's foot, which show the snapshot's `versions.line`. The page reads its own server
+  (`/code.json`, now with its `copy` on disk beside what it loaded) and the hub every 30 seconds and at each reconnect,
+  over the snapshot's reading. A session's status MCP says its version while it serves, in
+  `~/.cache/rt-mcp-sessions/<pid>.json` (under `XDG_CACHE_HOME` where set; removed when the session ends) with the state folder it reads (`train/status/mcp-sessions.mjs`), never in
+  the state folder itself; the Factory Center's own MCP is not a session's.
+- **The Restart strip, the fallback** (#1865). When this page's server still runs other code than its copy 90 seconds
+  after the page saw it (the hub's own check is a minute apart), a yellow strip says both (`This page's server runs
+  0.7.45, its copy is 0.7.46.`) with **Restart on 0.7.46**, which posts to the hub's `POST /d/<id>/restart`: the hub
+  ends that project's server alone, with one log line, and the page reloads on the new code. On a server opened on its
+  own, without the hub, the strip says to restart it where it runs. A session's status MCP behind gets the strip with
+  what helps, "open a new session here, or Rewind", and no button. Each strip shows once per pair of versions: shown,
+  it is kept in this browser (`rt-factory-center-strips-shown`), so neither its ✕ nor a reload brings it back.
+
+### Behind a reverse proxy (#2091)
+
+The hub answers `127.0.0.1` alone and has no sign-in of its own. To reach it from another machine through a reverse
+proxy (Caddy, nginx), the proxy does the sign-in and passes, in every one of the three contracts below:
+
+- `GET` and `HEAD` on the four paths at the hub's root, `/`, `/?d=<id>`, `/deployments.json` and `/hub.json`, and on
+  everything under `/d/<id>/`. The project page reads `../../deployments.json` (the switcher) and `../../hub.json`
+  (the Components line and the Restart strip); the list reads `deployments.json`.
+- `/d/<id>/events` unbuffered, with no read timeout shorter than a few minutes: it is a server-sent event stream, a
+  beat every 25 seconds, and the page's whole view comes through it.
+- `Host` set to `127.0.0.1:<port>`, and on every POST it passes, `Origin` set to `http://127.0.0.1:<port>`. The hub
+  refuses any other Host with 403 (#1371), and a POST from another Origin; Say refuses a POST with no Origin, so a
+  proxy that drops it stops Say.
+- The hub at the root of its host, never under a sub-path: its redirects are absolute paths (`/d/<id>/`).
+
+The proxy is the access control: whoever it lets through reads every project and may use every POST it passes.
+
+**The probe, one per action.** The page POSTs four actions under `/d/<id>/`: `refresh` (Refresh and Refresh all),
+`say` (Send to the conductor), `restart` (the Restart strip, the hub's own) and `train-quality` (a train's figures).
+When the page loads it asks, for each one it shows (`restart` only under the hub), the probe beside it:
+
+```
+POST /d/<id>/can-post?action=<refresh|say|restart|train-quality>
+```
+
+The server answers 204 for those four words and 400 for any other, through the same Host and Origin checks as the
+action itself (Say's Origin included), and changes nothing. So a proxy passes the probe of each action it passes, and
+only those. An action whose probe gets anything but 204 (a 405, a redirect to a sign-in page, no answer), a 5xx
+excepted (the hub's server restarting), is switched off: its buttons are disabled, and one line in the header names what is off and why, `Behind this proxy: Say, Restart
+and a train's figures are off (HTTP 405); Refresh works. The view updates by itself; the rest work on the machine, or
+once the proxy passes POST /d/<id>/<action>.`, or `Read-only here (…)` with every action off. With `train-quality` off
+no train's figures are asked, and the train's card says so. The page then sends `GET refused-posts?actions=<the
+words>&status=<code>` once, and the server logs, once per run, `the page is served behind a proxy that refuses POST for
+<the words> (HTTP 405)`: that line in the server's log, which the hub copies into its own, is the record, since the
+refused POST never reaches the server. Each POST reads its answer too: a refused POST is any answer that is not 2xx
+with a JSON body, and it always clears the busy state. One the proxy refused after a good probe (a proxy changed, a
+sign-in expired: a redirect, a 401, 405 or 407, or any other answer under 500 without the server's own `refused` or
+`error` reason) switches that action off the same way; the server's own refusal and a 5xx are said, and leave it on. Reading needs no POST: the server's own timers re-read the snapshot every 3
+seconds, the quick reads every 10 minutes and the to-do list every 5 while a page is open, so a proxy that refuses a
+POST loses only the person's own ask. A write by `train/todo-list.mjs` wakes the To-do tab at once (#2101): after its
+push it writes `todo-written.json` (`{ at, place }`) in the deployment's state folder, and the server's 3-second watch
+reads the list again 1.5 seconds after the file changed, a failed write leaving nothing to see. Standalone, the same page asks `POST /can-post?action=<word>`.
+
+**Three contracts, and what the page does under each:**
+
+- **Full**: the above, and every POST under `/d/<id>/`. Every probe answers 204, and nothing is off.
+
+  ```
+  factory.example.test {
+    # the sign-in goes here (forward_auth to the identity provider)
+    reverse_proxy 127.0.0.1:8787 {
+      header_up Host 127.0.0.1:8787
+      header_up Origin http://127.0.0.1:8787
+      flush_interval -1
+    }
+  }
+  ```
+
+- **GET + refresh**: the above, and of the POSTs only `POST /d/<id>/refresh?mode=<word>` and its probe,
+  `POST /d/<id>/can-post?action=refresh`, each with `Origin` rewritten. Refresh and Refresh all work; Say, Restart and a
+  train's figures are off, and the header's line names them.
+
+  ```
+  factory.example.test {
+    # the sign-in goes here; every POST but Refresh and its probe is answered 405
+    @otherPost {
+      method POST
+      not path /d/*/refresh
+      not {
+        path /d/*/can-post
+        query action=refresh
+      }
+    }
+    respond @otherPost 405
+    reverse_proxy 127.0.0.1:8787 {
+      header_up Host 127.0.0.1:8787
+      header_up Origin http://127.0.0.1:8787
+      flush_interval -1
+    }
+  }
+  ```
+
+- **Read-only**: the above alone, no POST. Every action is off, and the line says `Read-only here`; the view still
+  updates from the event stream.
+
+The hub's own list (`hub.html`) reads only `GET /deployments.json` and POSTs nothing, so it works behind any of the three.
+
+### The switcher, its counts, and each project's browser state (#1424)
+
+- **The switcher**: under the hub, the page's header carries `n projects ▾` beside the project's name, a list from
+  `/deployments.json` of each project's name (its `RT_SYSTEM_NAME`, or its fallback), its trains running and its red
+  health findings; choosing one opens `/d/<deployment>/` on the same tab. A project the hub cannot open is listed
+  faint, its why on hover. A server on its own has no switcher. Where `../../deployments.json` cannot be read, the
+  switcher reads `projects: not read`, its hover naming the failure (`HTTP 404`, or the network's error) and that a
+  proxy in front of the hub must pass `/deployments.json`; the next good read, every minute, brings the list back
+  (#2091).
+- **The counts** come with each row of `/deployments.json` (`running`, `red`, each null with `running_why` or `red_why`),
+  read from the files the project's own processes wrote: no child starts and no MCP is asked. `running` counts the
+  snapshot's trains in state `running`; a snapshot missing, unreadable or older than an hour (the dispatcher rewrites
+  it every tick) reads unknown. `red` counts the findings of severity red in the project's last complete health answer
+  (`ops-center.json`'s `calls.health`, `health_at` its moment), as its health strip shows them: a passed deployment
+  check beside another red finding counts that finding. Health not read yet, failed, without its findings, or read over
+  30 minutes ago reads unknown, `?` on the page: a project nobody opened has no fresh health, since the journal is read
+  only while a page is open. One function holds the rule, `redOf` in `core/model.mjs` (#2093), for the list and the
+  page's health strip alike: a failure is aged as a success is ("health could not be read at `<time>` (`<reason>`)",
+  with "open the project to read it again" past 30 minutes), the strip says when health was read and "older than 30
+  minutes" past them, the list shows each reason beside its `?`, and the picker under its row.
+- **Each project's state in the browser**: under the hub every project is one origin, so the page keeps a person's
+  triage, notes and open cards under `rt-cockpit-v1:<deployment>`; a server on its own keeps `rt-cockpit-v1`, the key
+  of every page before the hub (`core/browser-state.mjs`).
+- **The state from before the hub** (`rt-cockpit-v1` on the hub's address) moves into a project only once its source
+  is known: the hub saw that project's server on this port (below), or the person claims it on My triage ("Move it into
+  this project"). Opening a project first proves nothing. The move joins it with the project's own state (the
+  project's own wins, notes joined by id), reads the write back, and removes the original only after.
+- **Export and Import** on My triage: a file of this browser's state for the project shown, the live state the page
+  holds and not a reread of the storage, so a browser that refused the last write still exports it (#1496), and its import into the
+  project the page shows, joined the same way, whatever address it came from: a page on a free port (`--port 0`) is an
+  origin of its own, out of the hub's reach. A file that is not an export, one holding a key the page reads in another shape (#1489: a note's or
+  a gone item's train is more than a number, a list that is not a list), or a write the browser does not keep, changes nothing.
+- **The port already held**: the hub asks what answers there before it gives up. Another hub: it says so and exits 0.
+  A Factory Center started on its own (its `/view.json` answers, its `/deployments.json` does not): it names its
+  project, keeps that project's key for the port in `<state root>/factory-hub.json` when the repository matches one
+  project, and exits 3 with the resolution: stop that server, start the hub again. The next hub on that port, within
+  a day, takes the owner from the file (removing it, so a later server on the port is never named by it) and names it
+  as `/deployments.json`'s `legacy`; the browser's old state moves there, in the background, on that project's first
+  open. A conflict that finds no single owner clears the port's entry; the person's claim always remains.
+  Anything else: it says the port is held by a program that is not a Factory Center and exits 1. The hub never stops a
+  listener.
+- **Its address, for the links** (#1643): once it listens, the hub writes `<state root>/factory-hub-address.json`
+  (url, port, pid, start time) and removes it when it stops (Ctrl+C, a signal, a normal exit); a hub killed outright
+  leaves it. The first live hub keeps the file: a second one on another port leaves it as it is (the claim is taken
+  under `factory-hub-address.json.lock`, so two hubs starting at once never both write it), and only the hub the file
+  names removes it. One reader, `train/ops/hub-address.mjs` (plain Node with no `lib/settings.mjs`, as the status
+  line's rule asks, #766), gives the address only when the file names a live pid that answers as that hub on its port
+  (`/hub.json` gives its pid at once, never waiting on the project list's names). For
+  a project (`--deployment <name>`, `RT_DEPLOYMENT` by default; the unnamed first deployment is `first`) it gives the
+  link only for a `ready` row of `/deployments.json` with its url, resolved on the hub's address, and otherwise
+  `no-hub`, `unknown-project` or `unavailable` with the reason, never a dead link. The `factory` skill reads it first,
+  then the old probe of port 8787; the plugin's band, pane and start card read it too
+  ([Plugin UI](plugin-ui.md#5-links-to-the-factory-center)). The port stays 8787 (or `--port`): a new port starts the
+  browser's state afresh, and `--port 0` stays the fallback.
+- **A hub on another machine**: WSL forwards `localhost` to Windows by itself. A separate Ubuntu machine's hub listens
+  on `127.0.0.1` only (#1371): run `ssh -L 8787:127.0.0.1:8787 <machine>` from this one and open the tunnel's local
+  end, `http://127.0.0.1:8787/d/<deployment>/`.
+
+The page updates by itself: whenever the factory rewrites its snapshot (train-watch, the dispatcher's tick), the server
+asks the MCP again over one kept connection and pushes the new views to every open page as server-sent events. The
+page patches its DOM in place, so open cards, the scroll, focus and typed text survive, and a train or a car that moved
+flashes. **↻ Refresh**, at the right of each tab's freshness line, refreshes that tab's own sources at once; its **⋮**
+asks first, then **↻ Refresh all** re-reads every source, the journal's heavy views too (#1537). **Glossary**, first on
+that line wider than a phone's, opens the [glossary](../glossary.md) on the system's repository: every word the page uses, with its one
+meaning (#1573).
+
+## Where each figure comes from
+
+| what the page shows | from |
+|---|---|
+| the trains, their cars, stages, heartbeat, critical path, what waits for a person | the MCP's `status` (the snapshot) |
+| the manual tails, the close-outs and what holds them | `depot`, `manual_tail` |
+| telemetry consent | `telemetry` |
+| Train Guard's figures per car, the cost, the findings | `board` |
+| lines an hour, the chain GO → PR → ready → merged, lines merged per train | `railgun` |
+| each reviewer's verdicts, precision and cost | `review_yield` |
+| a train's ride, rung by rung | `ride_check` |
+| a train's cost by part (reviews, cloud tests, sessions) | `cost_per_car` |
+| the usage windows (5-hour, weekly) and their reserves | the snapshot's `status.machine` (#1265): the gate's own cache as the snapshot's writer read it |
+| the Dispatcher's health strip | `health` (#1270, #1271): its red findings alone (#1478), each with its since and link; when none, "no errors", what was checked, and how many warnings and infos wait in the Inbox |
+| the Inbox tab | `notifications` (#1273), newest first |
+| the To-do tab | `todo` (#1298): the list where the deployment's `RT_TODO_LIST` names it, in git or a Discussion, read by the same reader as `train/todo-list.mjs --show` |
+| the ⭐ pill beside Refresh | the server's own read through `gh` (#1540, `node/star-source.mjs`), not the MCP's: the system's repository, private or not, starred or not, through the one cache it shares with the train pane, `~/.rational-trains/star.json`, at most once a day (#1654) |
+
+**A deployment without Google Cloud speaks of tests, not cloud tests** (#1638): every MCP answer's `journal.write`
+names the store the journal is written to, and where it is `sqlite` (`RT_GCP_PROJECT=none`) Telemetry reads "Tests, by
+day", "Tests per car", a `tests` column and legend, and marks the "Not through the MCP yet" billing rows ➖ not this
+deployment's. The read store decides nothing: a cloud deployment reading its fresh SQLite copy keeps the cloud words.
+
+The server also watches the snapshot file's time, to know when to ask: it never reads the snapshot's content itself.
+A snapshot nobody refreshed for 5 minutes (train-watch closed, no tick) is rebuilt with `train/snapshot.mjs --now`, the
+command the status server's own instructions name, once per 5 minutes. **↻ Refresh and Refresh all rebuild it every
+time** (#1846: a train moved at 12:29 still read draft after both, on a snapshot of 12:24): the server runs the writer
+(`--now --fresh`, the journal read where it is written, never a local copy pulled before the move), waits for it (at most 3 minutes, one at a time), then reads, so a train moved a moment before reads its new state; the
+toast says how old the snapshot shown is, and why it was not rebuilt when it was not (a newer release's snapshot, a
+copy behind its deployment, an unread journal).
+
+**The journal is read only while a page is open** (#1275; spike #1331 measured the 10-minute heavy read's cost
+when it ran with no page open). With no page connected the server keeps the heavy plan due, joined and never
+dropped, and runs it when the next page connects; a person's **Refresh all** always runs; the rebuild of a stale snapshot,
+which reads the journal too, waits for a page as well.
+
+### The to-do list's place: `RT_TODO_LIST`
+
+An optional deployment setting (`rational-trains.env` or the local settings file): a GitHub Discussion's address,
+`https://github.com/<owner>/<repo>/discussions/<number>`, `git <remote> <branch> <path>.md` (the list in git, written
+by `train/todo-list.mjs`: [The to-do list in git](todo-list.md)), or `none`. The server asks the status MCP's `todo`
+for it (`core/todo.mjs`'s `todoRead` keeps its answer): a place not read, holding no list yet or no list's text is the
+tab's error with its reason, never an empty list, and the last good read stays until a new one succeeds. **Unset or `none` is no list**, off on purpose (#1639):
+the To-do tab says what the list is (one file, `TODO.md`, on the repository's own branch `rt/todo`, never merged into
+`main`, each change a commit) and how to turn it on, `RT_TODO_LIST="git origin rt/todo TODO.md"` in
+`rational-trains.env`, then `node rational-trains/train/todo-list.mjs --init` from the product's checkout, with a
+Discussion's address named after it; the `to-do` pill and each tab's to-do ages read grey ➖ off, never red, and no
+factory Discussion is assumed. Any other value stops the settings read with its reason, never a
+default in its place. The page gets both the configured place and the link the read returned, so a failed read still
+links where the list lives. rt#531 makes the to-do list a rule of the whole system; this key is where it starts.
+
+## Its layers
+
+| layer | files | runs in | what it does |
+|---|---|---|---|
+| core | `core/base.mjs`, `core/model.mjs`, `core/cars.mjs`, `core/todo.mjs`, `core/star.mjs`, `core/triage.mjs`, `core/quality.mjs`, `core/refresh.mjs`, `core/diff.mjs`, `core/browser-state.mjs`, `core/messages.mjs` | anywhere: no DOM, no Node API, no HTML | MCP answers → view models, Markdown text, each under 100,000 characters; when to call which tool; what is new and gone |
+| sources | `node/mcp-client.mjs` | Node | one stdio connection to the status MCP (`train/status/mcp-server.mjs --product <root>` beside this copy, as `.mcp.json` starts it), restarted if it exits; `node/todo-source.mjs`, a Discussion's read through `gh`, is the MCP's `todo` reader's, not the server's; `node/star-source.mjs`, the ⭐ read through `gh`, is the server's (#1540) |
+| server | `server.mjs` | Node | watches the snapshot, refreshes through the core, pushes the views (SSE); keeps its record, `ops-center.json`, in the deployment's state folder, never beside the code; its one write is `POST /say`, the owner's message through `train/say.mjs`'s `say()` (#1940) |
+| page | `index.html` | a browser | draws the view models only; keeps a person's own state in `localStorage`, one key per project (#1424) |
+
+The core is reused by the plugin's train pane (`hooks/train-pane.mjs`, #1647, read by its own ticks, #1277, its Telemetry tab #1649's;
+`docs/designs/plugin-ui.md`, "3. The train pane"); the tracker's addresses it links (the train's issue, Train Guard) come from
+`train/ops/train-links.mjs` beside the core, never from it. A mod draws Markdown, not markup (a test holds that
+no view carries HTML); it calls the MCP itself, `callTool = (name, args) => $.mcp.call('trains', name, args)` feeding
+the same refresh; a `Client` module takes at most 100,000 characters of props (a test holds every view under it).
+
+### The refresh rule (`core/refresh.mjs`)
+
+- Always: the snapshot's tools (`status`, `waiting`, `manual_tail`, `depot`, `telemetry`), local and fast.
+- The journal's heavy reads (`board`, `railgun`, `review_yield`): on **Refresh all** (the server's `full` mode), when missing, every 10 minutes, and for
+  a train whose state or cars' states moved, that train's `board` alone. They run in the background, so nobody waits
+  for the journal; their patch merges into whatever record is current when they end.
+- Ride checks: the running train and the newest arrived one, afresh with the heavy reads or when that train moved.
+- `health` and `notifications`: with every heavy read, and on their own when the last read is a minute old.
+- A heavy tool asked and not answered yet is **pending** (#1407), a state of its own beside answered and failed: it
+  carries no error and no moment, a quick read keeps it pending, and a heavy read that throws turns what it left
+  pending into failed, with its reason. `refreshHeavy` counts the kept tools as each answers (`progress`), and the
+  server's journal state carries that count (`done`, `total`) as a `journal` event.
+
+### The first screen first (#1408)
+
+The first heavy read on a freshly started Factory Center took about five minutes. Measured on this deployment's journal
+(the SQLite copy, 2026-11-21, each tool alone): `health` 1.7 s, `notifications` 0.1 s, `board` 9 s, `tests_trend`,
+`coverage`, `flaky_files`, `slowest_files` about 0.1 s each, `static_analysers` 1.3 s, `compute_costs` 8 s, and
+`scorecard` 180 s; `railgun` and `review_yield` with no train ran past 240 s. Of the per-train reads, `ride_check`,
+`cost_per_car`, `review_yield` and `findings` of one train take under a second, but `train_figures` of the running
+train 254 s and the trends' one `railgun` read of ten trains 222 s: past the client's 90 s timeout. The SQLite journal
+reads synchronously inside the status MCP, so calls sent side by side only wait there, and the client's timeout runs
+while they wait: in the old order (`board`, `railgun`, `review_yield`, then the seven quality tools together) every
+tool after `board` timed out.
+
+- **The order**: `health`, `notifications` and `board` first (the Dispatcher's strip, the Inbox, and the board behind
+  the Telemetry tab's first chart), then the other quality tools, then the quick per-train reads (ride checks, costs),
+  then the slow ones (each figured train's `findings` and `train_figures`), then, once the fresh `board` has answered,
+  the trend trains' costs, reviewers and one `railgun` read of their cars, and the three slowest kept tools (`railgun`,
+  `review_yield`, `scorecard`) last. The trend trains are the board's last ten finished ones (`arrived` or `closed`,
+  `train/train-states.mjs`), as the status carries no closed train (#1517).
+- **Each kept tool is handed over as it lands**: `refreshHeavy`'s `onPart` gets a patch of that one answer, and the
+  server merges it and publishes the views at once; the per-train maps come with the whole patch at the end. The
+  Dispatcher pane calls it without one and draws at the end, as before.
+- **Side by side on BigQuery only**: the calls run one at a time until an answer says it read BigQuery
+  (`journal.store`), then up to `CALLS_AT_ONCE` (4) at once, still started in that order.
+- **The times are logged**: the server prints every call of its first heavy read with its time (`journal: board ok
+  9333 ms`), and each later read's line names its three slowest calls.
+
+The target: the health strip and the Telemetry tab's first chart within 30 s of the first page. Measured again after
+the change, on the same journal: `health` handed over 4.9 s after the first read began (its quick phase included), `board` at 11.8 s, the other
+quality tools by 20 s and the quick per-train reads by 28 s; 9 of the 12 kept tools answered, against 3 before, when
+the page also drew nothing of the read until its end. The views behind the slow reads (`v_train_scorecard`, the railgun views, the
+reviewers over the newest trains) are past the timeout on SQLite on their own, which the order cannot fix: they fail
+last, and no longer take the other tools with them. The status MCP still computes a call whose client gave up on it,
+so while they run a quick read waits behind them too.
+
+## The tabs
+
+- **Dispatcher**: at its top, health's strip: each red finding (#1478: amber and info go to the Inbox alone), with its since and its link, or one quiet
+  line that names what was checked and what could not be read. Below it, every arrived train above the running one and the next three below it; the
+  closed trains, which owe nothing, sit behind "Show 3 earlier", newest first, each a quiet card with a `closed` chip
+  drawn from its board row (#1517), a train never listed twice, the status's newest closed one too (#1555); three more a
+  click, nothing kept: on entering the tab it is none and three again, the running train open with its head right under
+  the sticky top. A train's own state change is marked on its row ("arrived 17:42"); the tab's dot shows only what
+  changed while the person was elsewhere. The manual stage is drawn as `tw` draws it
+  (`train/watch/train-bar.mjs` `manualStage`): one step before a close-out, one unknown when it is unread, each
+  needed kind otherwise.
+  **Send to the conductor** (#1940) is on for the running train and a text that is not blank; the click is the
+  confirmation, with no dialog after it. The page posts `{ train, text }` to its own server's `POST /say`, which
+  answers only a request whose `Origin` is the page's own (never none) and whose body is JSON, and sends it through
+  `train/say.mjs`'s `say()`, the one writer of the
+  [owner's message](train-dispatcher.md#the-owners-message-is-the-doorbells-third-ring-1939): its id back, or say's
+  refusal as it is (a train not running, an empty text, a secret's shape). The running train's card lists the last
+  day's messages, newest first, each `sent` (in the inbox), `rung` (on the doorbell) or `read` (printed to the
+  conductor), from `GET /messages.json?train=N`, `say.mjs --status`'s reader of `owner_messages_latest`; it asks
+  again every 20 seconds while a receipt is to come, every 5 minutes otherwise.
+- **My triage**: everything that waits for a person (the MCP's `waiting`, `depot` and `ride_check`, the to-do list's
+  "Waits for you", items pulled from the list, the person's notes) as a drag-and-drop board, "new" and "gone" marked.
+- **To-do**: the list by its own sections; above the next trains, **Close the tails**: every manual step an arrived
+  train still has open, from `depot`, each with the to-do items that name it (by its step id, or its train's tail).
+- **Inbox**: the notifications the system gave, newest first (not the [inbox](../glossary.md#inbox) of result files); the tab counts those this browser has not shown yet.
+- **Telemetry**: the trends over the last ten finished standard trains by arrival (arrived or closed, a closed one
+  named by its board row's version, short name and kind; carts left out, #1864), the models over the trains (each
+  model's reviews and real findings counted over the drawn trains alone, the kept yields pruned to them, #1555), every
+  train side by side; a train opens into its models, its cars' charts and its cars in numbers. The Trains table
+  (#1864, `qualityView`) lists the running and waiting trains first, then the finished ones by their first recorded
+  arrival, newest first (the board reader's `arrived_at`, `SNAPSHOT_SQL`'s rule; a train with none comes after every
+  timed one, by version), the first five open and the rest behind "Show earlier trains", which this browser keeps; the
+  carts, and every kind but a standard train, follow in their own block. A train still `arrived` more than seven days
+  after its arrival, its manual tail read and done in `depot`, reads "arrived, not closed since <date>" (#1858 closes
+  them). The refresh reads the trend details for the same trains the Trends draw (`trendTrains`). The running train is drawn apart (#1517): one outlined point after
+  the finished ones, labelled `<version> · running · <done>/<total>`, its per-car figures over its done cars, its train
+  totals (lead time, lines an hour, lines merged) null "still running"; once it arrives it is a normal point. A
+  "Current run" strip above the trends gives its cars done and its per-car cost, dev time and review rounds against
+  the finished trains' median, with ↑/↓ and the journal's age; with no train running there is none.
+  In the Quality tools, above the Scorecard, **Where to act** (#1542, `act` in `train/ops/core/telemetry.mjs`, from
+  `static_analysers`, the newest run on `main`): a card per analyser not `off`, its plain name and id, its three
+  rules as `count / ratchet` (the ratchet shown when it differs, and only for a rule the ratchet holds), each count's
+  tooltip naming its ratchet; the rules shown lead with the state that decides the card (not measured, over, below,
+  held, report), then the biggest count (#1690). A
+  rule has a ratchet only where the ratchet holds it (an enforced tool, a rule not report-only, a baseline): **over**
+  it, **below** it or **held** at it; any other rule is **report**, with no baseline. A tool is over (red edge) if any rule is, else
+  below (green: the ratchet can come down and keep the gain), else held (grey) when enforced, else report. A run that
+  did not measure (did not run, invalid, not applicable…, or an `ok` run with an enforced rule left uncounted or a
+  metric `files` of 0) keeps its status and reason in its own row of cards first,
+  amber, and is never counted clean; an `ok` tool whose counts are all zero is **clean**, named in one line under the
+  grid ("Nothing found: …"). Within a state, the biggest total first. With `static_analysers` not read, no block.
+  Then **Scorecard, by train** (#1538, `scorecard` read by `train/ops/core/telemetry.mjs`): each train's
+  figures at its release (the running one's from its newest run, tinted and marked "running"), the code at the
+  release, the vulnerable dependencies (`osv_high` + `osv_critical`) and the review precision, the newest ten shown
+  and the rest a click away. A column's head says what it measures and which way is better (↓ / ↑), over a line of
+  the last ten trains whose last dot is green or red against the train before. Each figure compares with the newest
+  older train that has it, **as it is drawn**: a count as it is, a share at whole percents, a `%2` figure at two
+  decimals, so 0.23% against 0.24% is better and 0.2% against 0.2% the same. A count that was 20 or more and changed
+  3× or more either way is **a new baseline** (◆): most likely the tool's rules or reach, not the code; it is never
+  counted worse, nor are its parts (semgrep's severities, OSV's high and critical), and later trains compare with it.
+  The last column counts the figures the journal marks worse, delivery figures included, but for one drawn the same as
+  the train before, and the table's better ones; a coverage column no train has is named under the table. A train is
+  running while it has neither a release version nor a release (`released`).
+
+The header names the snapshot's writer beside its moment, "snapshot of 21 Nov, 10:42 by heartbeat v0.7.35", from the
+MCP's `snapshot.writer` (#1414, [the status source](status-source.md#a-newer-writer-wins-1414)), and marks one an older
+release wrote, or one that names no writer, **written by an older version**: its name, usage and progress may then
+lag what this release reads. A status MCP from before the field names no writer, and the header says nothing more.
+
+The header's sources (#1407, #1537): one pill per source, each green, amber (aged or stale) or red (not read):
+`journal`, `inbox`, `session` (the snapshot's `local`: this machine's own files, the conductors' heartbeats, the lanes,
+the machine's facts; the station's `inputs` are a part of what it reads, so their failure turns it red, and they are no
+pill of their own), `to-do`, and `MCP`, the status MCP's tools as one pill that opens into the list. A pill's age and
+detail are its tooltip, MCP's "n of m answered" too. A source off on purpose (`to-do` with `RT_TODO_LIST` none,
+#1639) is grey ➖, its tooltip the line and the command that turn it on, never red. A tool not answered yet is grey, "loading", never red; the MCP
+pill is red only when a tool failed. The pills sit on one row when they fit, otherwise spread evenly over as few rows
+as the widest allows, never one alone on the last. The health strip, the Inbox and the Telemetry tab say "loading" in
+their place until their tools answer. A `ready` or `draft` train's card counts its go, `go 5/6`, the unticked boxes
+named on hover as the dispatcher's signal reads them, and a `ready` train with a box unticked carries a quiet "held"
+beside its state; `go ✓` is every box ticked.
+
+**The lamp** (#1537): a dot with no label, the last box of the header's row, then **Open in browser**, which opens
+this page and this tab in a browser tab of its own (from inside a host's pane). The lamp is green while the page is
+live and its data under 5 minutes old, amber from 5 to 30 minutes, red past 30 or when not connected; its tooltip
+says the connection ("live: updates come by themselves"), the data's age, and the journal read under way. The boxes
+are one low height; what used to be a small line under each (the usage windows' resets, the snapshot's moment, a
+source's age) is now the tooltip of the thing it is about. There is no theme button: the page follows
+`prefers-color-scheme`, which Claude Desktop's browser pane sets from the app's theme, and its scrollbars and form
+controls follow it too.
+
+**The usage gauge** (#1848): each window reads `<N>% left` (`week 98% left`), and its bar fills with what is used, so
+a fresh window is an empty bar and a spent one a full one; the red mark is the reserve, where the bar must stop. Its
+tooltip says both, `98% left, 2% used`. Until then the figure read `week 99%` beside a full bar, and the owner read 99%
+left as 99% used.
+
+**The small top panel** (#1537, in place of #1421's pinned tabs): at 1280 px and narrower the title block is hidden
+and the top is one small panel, the same on a phone and in a narrow pane: the logo (with the project's name beside it
+only when all of it fits; its tooltip names the release and the snapshot's moment), Usage at the right, the lamp and
+Open in browser as an icon; then the Sources box on its own row; then the tabs and the freshness line. The whole panel
+stays pinned at every scroll position, about 230 px on a 412 px phone (about 170 px at 1280), and `--toph` (the table heads' and anchors'
+offset, `scroll-padding-top`) is its height. Inbox is the rightmost tab, an icon with its count at 900 px and narrower;
+"My triage" reads "Triage" at 520 px and narrower, and its count is its total, with a dot for what is new since the
+person last looked (the number in its tooltip). The tab row never shows a scrollbar; wider than the screen, Inbox
+stays pinned at its right edge with a fade before it.
+
+**The freshness line** says "Data for the trains:" ("Data:" at 1280 px and narrower), each of the tab's sources with
+its age, and at its right end, fixed (the ages wrap to its left): the ⭐ pill (#1540, below), then a split **↻ Refresh**:
+the tab's own sources, as its tooltip says, and **⋮**, a confirmation before **↻ Refresh all**. The Dispatcher's line
+names the journal with its age, since its train card's per-car figures come from it. While a journal read runs, every
+tab that shows journal figures says **reading the journal** with three dots that move (still under
+`prefers-reduced-motion`), its tooltip the reason, the start and the seconds so far, and the train card's per-car
+journal columns are drawn faint, their tooltip naming the read they are from; a read that ends with an error says
+"journal read failed: …" in red. The conductor box folds to its one line ("Hide ▾" / "Show ▴"), remembered in this
+browser. Until the first data lands the page shows no empty box and no zero count: "Loading the factory's data…", and a
+thin line moving under the top, the lamp alone in sight; a server that does not answer turns it into "The Factory
+Center's server does not answer: retrying…". A 502 or 503 from the hub closes the event stream for good, so the page
+opens it again 3 seconds after it closes (#1690).
+
+**The ⭐ pill** (#1540, Discussion #1440: never before a person has seen the page work, never on red, never while
+private, never a nag) sits before **↻ Refresh**. Before a star it reads **⭐ Star on GitHub** ("⭐ Star" at 900 px and
+narrower), a link that opens the system's repository on GitHub in a new tab, with no Hide. After a star it reads
+**⭐ Starred**, quiet, with a ✕ **Hide** on hover that hides it for good in this browser: one key,
+`rt-factory-center-star-hidden`, on the hub's one origin for every project it shows, not a project's own state (#1424).
+It is hidden while the repository is private, while health has a red finding, and while the star could not be read.
+**The read** is the server's (`node/star-source.mjs`, through `gh`, read-only): `gh api repos/omicron-soft/rational-trains`
+for its `private` flag, then `gh api /user/starred/omicron-soft/rational-trains` (204 starred, 404 not). Its answer is
+kept in one file, `~/.rational-trains/star.json`, which the plugin's train pane reads too (#1654): GitHub is read at most
+once a day (an answer that could not be read, an hour later), again on **Refresh all**, and right after a press of the
+pane's star button, the only place anything is starred
+([Plugin UI](plugin-ui.md#7-the-star)); its answer is the record's `star`, `private`, `none`, `starred` or `unknown`
+with its error (`core/star.mjs`'s `starView` and `starPill` turn it and health into the pill). The repository is the
+system's own, never the product's, and the page never stars anything: the person stars it on GitHub or from the train
+pane, and the pill says Starred at the next read. Tests: `ci/test/ops-star-1540.test.mjs` and
+`ci/test/star-cache-1654.test.mjs`, under a temporary HOME. Tests start the server with a stand-in `gh` first on `PATH` (`ci/test/fixtures/no-gh`).
+
+The header keeps its size: a person's own refresh is answered by a toast, automatic refreshes are quiet. The ride
+check's verdict and marks are shown as the factory gives them: a telemetry rung off by choice comes as ⚪ (#1419), drawn
+faint, and is no triage card.
+
+## Tests
+
+`ci/test/ops-core.test.mjs`, on a small made-up record in the MCP's shapes (`ci/test/fixtures/ops/raw.json`): every
+test of the local app as it stood at the move, and the server started in a product that holds its own copy.
+`ci/test/ops-hub.test.mjs` starts the hub with one stand-in project's settings exported, beside two more on a
+non-GitHub origin (one without the Factory Center), and opens each through it (#1416); it checks each project's
+counts against its files and its page's health strip, the hub started on a port another hub, a Factory Center of its
+own or another program holds, and the browser's state kept apart, moved and imported on a stand-in storage (#1424).
+`ci/test/hub-address-1643.test.mjs` starts hubs on free ports in a made-up home: the address file a started hub leaves,
+a stopped one removes and a killed one leaves for the reader to read as null, a second hub refused on a busy port or
+started beside leaving the first its file, and the link's states on a stand-in hub (#1643).
+`ci/test/hub-restart-1862.test.mjs` serves three stand-in copies through the hub, updates them under their servers, and
+checks the restart: never for a copy that matches, held by a request in flight or a busy server, never by an open
+event stream, its one log line, and the next load on the new code; the real server's `/code.json` against its copy;
+and the handover from a stand-in old hub started with a relative and an absolute `--product` (#1862).
+`ci/test/components-1865.test.mjs` holds the Components line: the mark and its lines, a product on another release
+judged by its system folders, a component not applicable apart from one whose read fails (the plugin through its
+adapter, with no Claude Code and with a manifest missing), the same mark in the snapshot's line, `tw` and the pane, the
+strip once per pair of versions, and the restart of one project's server through a hub serving two (#1865).
+
+### The layout check (`ci/ops-layout.mjs`, #1261)
+
+The unit lanes have no browser, so the page's own tests stay DOM-free and its layout is checked in Chromium by the
+close-out's sweep: `ci/cloud-sweep.sh --factory`, which is also what the sweep runs where `RT_QA_DIR=none`, so the
+factory's own close-out runs it with no app, no QA folder, no accounts and no dev Supabase. Its build step builds
+nothing; its sweep step (`ci/sweep-run.sh factory`, in the Playwright image) serves the page on the
+same fixture under the hub's `/d/example/` with a list of three projects and 21 days of cloud tests, every tab at
+1440, 1280, 1024 and 390 px wide (and the top alone at 412 px), and holds these rules, the switcher drawn and its open
+list inside the page (#1424):
+
+- no chart card wider inside than itself, none past its grid, the cards of one row one width;
+- a table's head above its first row (a head that sticks inside a scrolling frame sticks to the frame's top);
+- the x axes of one row of charts level;
+- the header's boxes as wide after **↻ Refresh** as before it;
+- at 1280 px and narrower and at 412 px (#1537), scrolled down, the **whole** small panel pinned, its header, tabs
+  and freshness line in it, at most 260 px tall; a scroll up changes nothing; `--toph` its height both ways;
+- the tab row and the triage board's lane tabs show no scrollbar;
+- on the Dispatcher, with a journal read pushed as under way (#1537): "reading the journal" in its line, its dots
+  moving and still under `prefers-reduced-motion`, the train card's journal columns faint; with the read done, none
+  of it;
+- with its server down before the first data, the lamp in sight, the line saying the server does not answer, and
+  the event stream, closed by a 503, asked for again (#1690);
+- nothing wider than the screen, on every tab at every width (#1541): the page no wider than the window, the chart
+  grids shrinking to it (`minmax(min(100%, 260px), 1fr)`, `420px` for the model charts), the triage lanes' row
+  wrapping rather than scrolling, a `.tableWrap` (a table that cannot fit, scrolling in its own frame, a thin scrollbar
+  in the theme's colours) never past its card;
+- at 390 px on Telemetry, scrolled into a table that scrolls sideways, a see-through copy of its head row
+  (`#stickHead`: fixed under `--toph`, `aria-hidden`, no pointer events, the panel at 70% with no blur) hangs under the
+  pinned top, its cells' left edges on the table's as the frame scrolls sideways; at the page's top it is gone, and so
+  on another tab. A `.tableWrap` is its head's scroll box whether it scrolls sideways or not, so a table that fits
+  its frame gets the copy too (measured at 1440 px, #1690), and a table in another's frame (measured at 390 px, an
+  opened train's Findings, #1690) gets its own head, never the outer table's: the innermost frame passing under the top wins;
+- at 390 and 1440 px on Telemetry, the labels under a chart's bars whole: when the widest is wider than a bar, every
+  k-th shows (k the fewest bars a label needs, 6 px apart, its width its text's by a `Range`), counted from the newest,
+  which always shows; the others hidden, their date in the bar's tooltip; a shown label centred under its bar, never
+  cut, never touching another, never past its card. The page runs it after each Telemetry redraw and on every resize of
+  a label row (a tab shown, the window, the grid's columns);
+- at 390 px, the train card's reviews table inside its card, its last head "per real" (on a card under 560 px, the
+  reviewer's model in the row's tooltip only; "per real finding" on a wider card, its meaning in the head's tooltip).
+
+It then puts back each bug, by its own CSS or in the page's text (a chart card grown to its one-line label, a sticky
+table head 192 px down inside a scrolling frame, #1421's peek, the header gone on a scroll down, a global
+`scrollbar-width: thin`, the Dispatcher's line without the journal; #1541's chart grid at its 420 px minimum on a
+phone, the triage lanes in one row that scrolls, the ellipsis on every label under a bar, a wide table's head without
+its copy, the reviews table's long head on a narrow card), and a run that passes any fails: the check
+proves itself on every run. Its `findings.json` is a sweep's, so the launcher's verdict line, report link and journal row are the sweep's;
+a fault fails the step and the launcher exits 1. By hand, with a `playwright` package and its Chromium:
+`node ci/ops-layout.mjs --out <dir> --playwright <the folder playwright is installed in>`. The fixture lives under
+`ci/test/`, which a product's copy does not carry, so the check runs from the system's own repository.

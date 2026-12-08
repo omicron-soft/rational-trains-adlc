@@ -1,0 +1,11 @@
+[project]
+name = "shop"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["protobuf>=5.28"]
+
+[dependency-groups]
+dev = ["pytest>=8.3", "ruff>=0.8", "mypy>=1.13", "bandit>=1.7"]
+
+[tool.pytest.ini_options]
+junit_family = "xunit1"

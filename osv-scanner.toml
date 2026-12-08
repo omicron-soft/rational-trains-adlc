@@ -1,0 +1,4 @@
+[[IgnoredVulns]]
+id = "GHSA-fc5q-39xc-vjpf"
+ignoreUntil = 2027-02-16
+reason = "picomatch 4.0.7 is a dev package pulled in only by dependency-cruiser, fdir, knip and tinyglobby, which match globs from the repository's own configuration; no pattern comes from outside. No fixed release exists (4.0.7 is the latest, 2026-11-18). Ends when picomatch ships a fix (#1310)."

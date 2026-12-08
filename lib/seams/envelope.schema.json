@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "envelope.schema.json",
+  "title": "The seam envelope, contract 1 (#454)",
+  "description": "Three documents share it: a seam's declaration (what a product's adapter is and how it is invoked), the factory's invocation of it, and the adapter's result. A document's kind names its definition below; its seam names the table (<seam>.schema.json) its spec or payload is checked against. The states and what each does are states.json. docs/designs/product-seams.md has the contract.",
+  "$defs": {
+    "contract": { "description": "The envelope's version: one this validator reads.", "enum": [1] },
+    "seam": { "enum": ["runner", "prepare", "tests", "static", "checks", "doctor"] },
+    "state": { "enum": ["absent", "disabled", "not-applicable", "pending", "passed", "failed", "unavailable", "cancelled"] },
+    "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$" },
+    "text": { "type": "string", "minLength": 1 },
+    "digest": { "description": "A git object id, SHA-1 or SHA-256.", "type": "string", "pattern": "^[0-9a-f]{40}(?:[0-9a-f]{24})?$" },
+    "relative": { "description": "A path inside its folder: no leading slash, no '..'.", "type": "string", "pattern": "^(?!/)(?!(?:.*/)?\\.\\.(?:/|$)).+$" },
+    "adapter": {
+      "type": "object",
+      "required": ["id", "version"],
+      "additionalProperties": false,
+      "properties": { "id": { "$ref": "#/$defs/name" }, "version": { "$ref": "#/$defs/text" } }
+    },
+    "source": {
+      "description": "The commit the adapter ran on, and its tree.",
+      "type": "object",
+      "required": ["commit", "tree"],
+      "additionalProperties": false,
+      "properties": { "commit": { "$ref": "#/$defs/digest" }, "tree": { "$ref": "#/$defs/digest" } }
+    },
+    "scope": {
+      "type": "object",
+      "required": ["mode"],
+      "additionalProperties": false,
+      "properties": {
+        "mode": { "enum": ["full", "affected"] },
+        "paths": { "type": "array", "items": { "$ref": "#/$defs/relative" } }
+      }
+    },
+    "identity": { "description": "A component, target, environment or channel; null where the product names none.", "type": ["string", "null"], "minLength": 1 },
+    "tool": {
+      "type": "object",
+      "required": ["version", "config"],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "$ref": "#/$defs/text" },
+        "config": { "description": "The configuration's version or digest; null where the tool reads none.", "type": ["string", "null"], "minLength": 1 }
+      }
+    },
+    "variable": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+    "invoke": {
+      "description": "The command profile: argv run in the tree; an argument opening with ./ or ../ is the declaration's folder's. The module profile (static only): argv is one module of that folder, run by its run(ctx), the factory's adapter contract. Either sees only the base names, its env and one file handle per secret (#462).",
+      "type": "object",
+      "required": ["profile", "argv"],
+      "additionalProperties": false,
+      "properties": {
+        "profile": { "enum": ["command", "module"] },
+        "argv": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/text" } },
+        "env": { "description": "The factory's variables it is given, by name.", "type": "array", "items": { "$ref": "#/$defs/variable" } },
+        "secrets": { "description": "The secrets it is given, each as RT_SECRET_<name>: the path of a file that holds it.", "type": "array", "items": { "$ref": "#/$defs/variable" } }
+      }
+    },
+    "declaration": {
+      "type": "object",
+      "required": ["contract", "kind", "seam", "adapter", "invoke", "enforcement", "spec"],
+      "additionalProperties": false,
+      "properties": {
+        "contract": { "$ref": "#/$defs/contract" },
+        "kind": { "const": "declaration" },
+        "seam": { "$ref": "#/$defs/seam" },
+        "adapter": { "$ref": "#/$defs/adapter" },
+        "invoke": { "$ref": "#/$defs/invoke" },
+        "enforcement": { "description": "What a failed result does to the gate; an unexecuted one is never softened.", "enum": ["enforce", "report"] },
+        "spec": { "description": "The seam's own part: <seam>.schema.json#/$defs/declaration.", "type": "object" }
+      }
+    },
+    "invocation": {
+      "type": "object",
+      "required": ["contract", "kind", "seam", "adapter", "source", "scope", "component", "target", "environment", "channel", "dry", "report"],
+      "additionalProperties": false,
+      "properties": {
+        "contract": { "$ref": "#/$defs/contract" },
+        "kind": { "const": "invocation" },
+        "seam": { "$ref": "#/$defs/seam" },
+        "adapter": { "$ref": "#/$defs/adapter" },
+        "source": { "$ref": "#/$defs/source" },
+        "scope": { "$ref": "#/$defs/scope" },
+        "component": { "$ref": "#/$defs/identity" },
+        "target": { "$ref": "#/$defs/identity" },
+        "environment": { "$ref": "#/$defs/identity" },
+        "channel": { "$ref": "#/$defs/identity" },
+        "dry": { "description": "The validator's run on a fixture tree: the factory records nothing of it.", "type": "boolean" },
+        "report": { "description": "The absolute folder the adapter keeps its raw artifact in.", "$ref": "#/$defs/text" }
+      }
+    },
+    "result": {
+      "type": "object",
+      "required": ["contract", "kind", "seam", "adapter", "source", "scope", "component", "target", "environment", "channel", "tool", "state"],
+      "additionalProperties": false,
+      "properties": {
+        "contract": { "$ref": "#/$defs/contract" },
+        "kind": { "const": "result" },
+        "seam": { "$ref": "#/$defs/seam" },
+        "adapter": { "$ref": "#/$defs/adapter" },
+        "source": { "$ref": "#/$defs/source" },
+        "scope": { "$ref": "#/$defs/scope" },
+        "component": { "$ref": "#/$defs/identity" },
+        "target": { "$ref": "#/$defs/identity" },
+        "environment": { "$ref": "#/$defs/identity" },
+        "channel": { "$ref": "#/$defs/identity" },
+        "tool": { "$ref": "#/$defs/tool" },
+        "state": { "$ref": "#/$defs/state" },
+        "reason": { "description": "Required where states.json says the state needs one.", "$ref": "#/$defs/text" },
+        "payload": { "description": "Only for an executed state: <seam>.schema.json#/$defs/result.", "type": "object" },
+        "raw": { "description": "The tool's own output, under the invocation's report folder.", "$ref": "#/$defs/relative" }
+      }
+    }
+  }
+}

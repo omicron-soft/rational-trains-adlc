@@ -1,0 +1,164 @@
+{
+  "v": 2,
+  "kind": "telemetry-car",
+  "supported": [1, 2],
+  "about": "One anonymous envelope per merged car, numbers only: every field, its type, bounds and closed list, and nothing else. A string outside its list is sent as other, never as itself. A field added after v 1 carries since, a list value values_since; the receiver takes every supported v. Each journal column, sent or excluded: docs/designs/telemetry.md.",
+  "values_since": {},
+  "lists": {
+    "journal": ["sqlite", "bigquery"],
+    "tests": ["local", "cloud"],
+    "os": ["linux", "darwin"],
+    "reviewer": ["sonnet", "codex", "gemini", "deepseek", "deepseek_agentic", "gemini_toolless", "kimi_agentic", "claude"],
+    "effort": ["low", "medium", "high", "xhigh", "max"],
+    "model": [
+      "claude-opus-5-5",
+      "claude-opus-5",
+      "claude-opus-4-8",
+      "claude-sonnet-5-5",
+      "claude-sonnet-5",
+      "claude-haiku-5-5",
+      "claude-haiku-4-5",
+      "claude-fable-5-1",
+      "claude-fable-5",
+      "gemini-3.1-pro-preview",
+      "gemini-4-argon",
+      "gemini-4-neon",
+      "gemini-4-hydrogen",
+      "deepseek-v4-pro",
+      "deepseek-flash",
+      "kimi-k3.1-pro",
+      "gpt-6.1-sol",
+      "gpt-6-sol"
+    ],
+    "level": ["car", "train"],
+    "gate": ["PASS", "FAIL"],
+    "billing": ["subscription", "platform key", "credits"],
+    "harness": ["agentic", "toolless"],
+    "scope": ["affected", "full"],
+    "severity": ["P0", "P1", "P2", "P3", "none"],
+    "verdict": ["real", "false", "design", "test", "unchecked", "pending", "none"],
+    "test_verdict": ["PASSED", "FAILED"],
+    "error_code": [
+      "gate_reserves",
+      "gate_reviewers",
+      "gate_load",
+      "gate_account",
+      "gate_settings",
+      "test_failed",
+      "review_fail",
+      "queue_start",
+      "queue_bring_in",
+      "queue_version",
+      "queue_generated",
+      "queue_copy",
+      "queue_tests",
+      "queue_crap",
+      "queue_merge",
+      "queue_verify"
+    ]
+  },
+  "fields": {
+    "v": { "type": "const", "value": 2 },
+    "kind": { "type": "const", "value": "telemetry-car" },
+    "rt_version": { "type": "string", "pattern": "^\\d{1,4}\\.\\d{1,4}\\.\\d{1,4}$", "null": true },
+    "day": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+    "car_key": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "setup": {
+      "type": "object",
+      "fields": {
+        "journal": { "type": "string", "list": "journal" },
+        "tests": { "type": "string", "list": "tests" },
+        "os": { "type": "string", "list": "os" }
+      }
+    },
+    "car": {
+      "type": "object",
+      "fields": {
+        "prs": { "type": "integer", "min": 1, "max": 1000 },
+        "code_added": { "type": "integer", "min": 0, "max": 10000000, "null": true },
+        "code_deleted": { "type": "integer", "min": 0, "max": 10000000, "null": true },
+        "files": { "type": "integer", "min": 0, "max": 1000000, "null": true },
+        "lead_seconds": { "type": "integer", "min": 0, "max": 100000000, "null": true },
+        "developer_model": { "type": "string", "list": "model", "null": true },
+        "developer_effort": { "type": "string", "list": "effort", "null": true },
+        "review_rounds": { "type": "integer", "min": 0, "max": 1000 }
+      }
+    },
+    "reviews": {
+      "type": "array",
+      "max": 1000,
+      "items": {
+        "type": "object",
+        "fields": {
+          "reviewer": { "type": "string", "list": "reviewer" },
+          "model": { "type": "string", "list": "model", "null": true },
+          "effort": { "type": "string", "list": "effort", "null": true },
+          "level": { "type": "string", "list": "level" },
+          "gate": { "type": "string", "list": "gate", "null": true },
+          "kept": { "type": "integer", "min": 0, "max": 100000, "null": true },
+          "verified_real": { "type": "integer", "min": 0, "max": 100000, "null": true },
+          "verified_false": { "type": "integer", "min": 0, "max": 100000, "null": true },
+          "real_critical": { "type": "integer", "min": 0, "max": 100000, "null": true },
+          "dropped": { "type": "integer", "min": 0, "max": 100000, "null": true },
+          "same_place": { "type": "integer", "min": 0, "max": 100000, "null": true },
+          "changed_read": { "type": "integer", "min": 0, "max": 1000000, "null": true },
+          "changed_files": { "type": "integer", "min": 0, "max": 1000000, "null": true },
+          "seconds": { "type": "integer", "min": 0, "max": 100000000, "null": true },
+          "cost_usd": { "type": "number", "min": 0, "max": 1000000, "null": true },
+          "billing": { "type": "string", "list": "billing", "null": true },
+          "harness": { "type": "string", "list": "harness", "null": true },
+          "tokens_input": { "type": "integer", "min": 0, "max": 100000000000, "null": true },
+          "tokens_cached": { "type": "integer", "min": 0, "max": 100000000000, "null": true },
+          "tokens_output": { "type": "integer", "min": 0, "max": 100000000000, "null": true },
+          "late": { "type": "boolean", "null": true }
+        }
+      }
+    },
+    "findings": {
+      "type": "object",
+      "fields": {
+        "by_severity": { "type": "counts", "list": "severity", "max": 1000000 },
+        "by_verdict": { "type": "counts", "list": "verdict", "max": 1000000 }
+      }
+    },
+    "tests": {
+      "type": "object",
+      "fields": {
+        "runs": { "type": "integer", "min": 0, "max": 100000 },
+        "verdicts": { "type": "counts", "list": "test_verdict", "max": 100000 },
+        "tests_total": { "type": "integer", "min": 0, "max": 10000000, "null": true },
+        "tests_failed": { "type": "integer", "min": 0, "max": 100000000, "null": true },
+        "run_seconds": { "type": "integer", "min": 0, "max": 100000000, "null": true },
+        "cost_usd": { "type": "number", "min": 0, "max": 1000000, "null": true },
+        "scope": { "type": "string", "list": "scope", "null": true },
+        "files_selected": { "type": "integer", "min": 0, "max": 10000000, "null": true }
+      }
+    },
+    "gate": {
+      "type": "object",
+      "fields": {
+        "runs": { "type": "integer", "min": 0, "max": 1000000 },
+        "waits": { "type": "integer", "min": 0, "max": 1000000 },
+        "waited_s": { "type": "integer", "min": 0, "max": 100000000, "null": true }
+      }
+    },
+    "stages": {
+      "type": "object",
+      "fields": {
+        "tests": { "type": "integer", "min": 0, "max": 100000000, "null": true },
+        "review": { "type": "integer", "min": 0, "max": 100000000, "null": true },
+        "merged_to_live": { "type": "integer", "min": 0, "max": 100000000, "null": true },
+        "live_to_verified": { "type": "integer", "min": 0, "max": 100000000, "null": true }
+      }
+    },
+    "costs": {
+      "type": "object",
+      "fields": {
+        "review_usd": { "type": "number", "min": 0, "max": 1000000, "null": true },
+        "test_usd": { "type": "number", "min": 0, "max": 1000000, "null": true },
+        "session_usd": { "type": "number", "min": 0, "max": 1000000, "null": true }
+      }
+    },
+    "errors": { "type": "counts", "list": "error_code", "max": 1000000, "since": 2 }
+  }
+}

@@ -1,0 +1,21 @@
+# Installed between trains, by hand (#615): a machine-wide change, as #611 was.
+# The timer runs a COPY of the watchdog, which imports nothing from the repo:
+#   install -D -m 755 rational-trains/train/watchdog.sh ~/.local/lib/rt-train/watchdog.sh
+#   install -D -m 644 rational-trains/train/watchdog.mjs ~/.local/lib/rt-train/watchdog.mjs
+#   install -D -m 755 rational-trains/train/notify.sh ~/.local/lib/rt-train/notify.sh
+#   cp rational-trains/train/systemd/rt-train-watchdog.* ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now rt-train-watchdog.timer
+# Or all five lines at once, from the same checkout: node rational-trains/train/machine.mjs --watchdog [--dry-run]
+# docs/designs/train-lanes.md has the whole step, how to test it, and how to remove it.
+[Unit]
+Description=Rational Trains watchdog: notify when a train's conductor goes quiet
+
+[Service]
+Type=oneshot
+# A user unit's PATH has neither ~/.local/bin (gh) nor, everywhere, /usr/local/bin (node).
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# WATCHDOG_NOTIFY_CMD: the second channel, the message on stdin (#984): notify.sh pushes it to the ntfy
+# topic in ~/.config/rt-train/notify.env, which the phone's ntfy app is subscribed to. Without that file
+# notify.sh exits 2 and the notice counts as not delivered by this channel (the issue comment still goes).
+Environment=WATCHDOG_NOTIFY_CMD=%h/.local/lib/rt-train/notify.sh
+ExecStart=%h/.local/lib/rt-train/watchdog.sh --stale-min 30

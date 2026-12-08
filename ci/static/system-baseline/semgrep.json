@@ -1,0 +1,14 @@
+{
+  "tool": "semgrep",
+  "mode": "enforce",
+  "note": "The factory's own first baseline (#888), from its car's cloud run, approved by the owner's ruling on #888 for this first baseline only. A rule that is not here is allowed 0, the adapter's own rule for a suppression with no reason among them. docs/designs/static-analysis/semgrep.md has the scope and what each kind was.",
+  "rules": {
+    "javascript.lang.security.audit.detect-non-literal-regexp": 24,
+    "javascript.lang.security.audit.detect-redos": 12,
+    "javascript.lang.security.audit.prototype-pollution.prototype-pollution-loop": 1,
+    "javascript.lang.security.audit.unsafe-dynamic-method": 7,
+    "javascript.lang.security.html-in-template-string": 125,
+    "javascript.lang.security.insecure-object-assign": 1
+  },
+  "reportOnly": {}
+}

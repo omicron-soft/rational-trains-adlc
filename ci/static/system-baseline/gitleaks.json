@@ -1,0 +1,7 @@
+{
+  "tool": "gitleaks",
+  "mode": "enforce",
+  "note": "The factory's own first baseline (#878), from its car's cloud run, approved by the owner's go on #889 (D3); the first product's file, read here from ci/static/baseline/ until then, is gone. Every rule at 0: any finding in the tree or in a branch's commits is a new leak and fails the run; the history's safe findings are let go in .gitleaks.toml with their reasons. docs/designs/static-analysis/gitleaks.md has the whole of it.",
+  "rules": {},
+  "reportOnly": {}
+}

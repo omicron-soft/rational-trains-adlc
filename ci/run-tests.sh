@@ -1,0 +1,323 @@
+#!/usr/bin/env bash
+# One cloud test run inside the runner image: the source over the image's workspace, every lane beside Vitest.
+# Only report.mjs writes a passing status, after reading every lane: a crash or a missing lane leaves it at 1.
+#   bash rational-trains/ci/run-tests.sh [--workspace <dir>]   (from the unpacked source; the workspace: /app, the image's)
+set -uo pipefail
+# Dependabot's token is read before anything of the product runs, then the run starts again without it (#1420): an
+# unset left it in this process's /proc/<pid>/environ, which the product's tests, the same user's, can read.
+if [ -n "${RT_GITHUB_ALERTS_TOKEN+set}" ]; then
+  mkdir -p report
+  node "$(dirname "${BASH_SOURCE[0]}")/static/deps.mjs" --before-tests report/dependabot.json || echo '{"skipped":"did not run: the read before the tests failed"}' > report/dependabot.json
+  exec env -u RT_GITHUB_ALERTS_TOKEN bash "${BASH_SOURCE[0]}" "$@"
+fi
+ws=/app
+local_run=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --workspace) ws=${2:?--workspace takes a folder}; local_run=1; shift 2 ;;
+    *) echo "usage: run-tests.sh [--workspace <dir>]" >&2; exit 64 ;;
+  esac
+done
+src=$PWD
+# The system's folder from this script's place: rational-trains in a product, . at the system's own root.
+rt=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd); rt=${rt#"$src"}; rt=${rt#/}; rt=${rt:-.}
+mkdir -p "$src/report"
+echo 1 > "$src/report/status"
+# How busy the machine was (#1666): cpu.tsv every 2 s, and cpu-marks.tsv, stopped on every way out of this script.
+node $rt/ci/cpu-sample.mjs --report "$src/report" --parent $$ &
+cpu_sampler=$!
+trap 'kill "$cpu_sampler" 2> /dev/null' EXIT
+cpu_epoch=$(($(date +%s) - SECONDS))
+cpu_mark() { printf '%s\t%s\t%s\n' "$((cpu_epoch + SECONDS))" "$1" "$2" >> "$src/report/cpu-marks.tsv"; }
+
+# The source carries no node_modules, so the image's stay.
+cp -a "$src/." "$ws/"
+cd "$ws"
+ws=$(pwd -P)
+# macOS has no `timeout` (rt#211); GNU's leaves the process group a local run's stop signals (rt#295).
+if [ "$local_run" = 1 ] || ! command -v timeout > /dev/null; then
+  timeout_js=$PWD/$rt/lib/timeout.mjs
+  timeout() { node "$timeout_js" "$@"; }
+  echo "== timeout: node $rt/lib/timeout.mjs stands in"
+fi
+# The preparation of a local run's scratch tree (#456): each step's output in prepare.txt, each output made, or no test runs.
+prepare() { # prepare <command> <outputs> <argv…>
+  local command=$1 outputs=$2 from rc out not_made=
+  shift 2
+  from=$(date +%s)
+  "$@" >> "$src/report/prepare.txt" 2>&1
+  rc=$?
+  for out in $outputs; do [ -d "$out" ] || not_made="$not_made $out"; done
+  echo "== prepare: $command, exit $rc in $(($(date +%s) - from))s${outputs:+, outputs: $outputs}${not_made:+, not made:$not_made}"
+  if [ "$rc" != 0 ] || [ -n "$not_made" ]; then
+    tail -n 20 "$src/report/prepare.txt" >&2
+    echo "!! the preparation ($command) failed: no test ran" >&2
+    exit 1
+  fi
+}
+# The image profile's install where no image holds it (#457): a host run's tree, by the shell a Dockerfile's RUN line has.
+if [ "$local_run" = 1 ] && [ -n "${RUN_INSTALL_HERE:-}" ]; then prepare "$RUN_INSTALL_HERE" "" sh -c "$RUN_INSTALL_HERE"; fi
+if [ "$local_run" = 1 ] && [ -n "${RUN_PREPARE_COMMAND:-}" ]; then
+  read -r -a prepare_argv <<< "$RUN_PREPARE_COMMAND"
+  prepare "$RUN_PREPARE_COMMAND" "${RUN_PREPARE_OUTPUTS:-}" "${prepare_argv[@]}"
+fi
+app=$(node $rt/lib/product.mjs appDir) || exit 1
+workers=$(node $rt/lib/settings.mjs VITEST_WORKERS) || exit 1
+# Sized for the default 32 vCPUs: a smaller RT_TEST_MACHINE gets one worker a core.
+cores=$(node -p 'require("os").availableParallelism()')
+[ "$cores" -lt "$workers" ] && workers=$cores
+# A survey (RUN_SURVEY=1): the static stage reads every product collector in report mode, and the suite stops at
+# RUN_SURVEY_MINUTES, its coverage then "not measured: timed out" rather than the build's own timeout.
+limit=()
+if [ "${RUN_SURVEY:-0}" = 1 ]; then
+  survey_minutes=$(RT_SURVEY_COVERAGE_MINUTES=${RUN_SURVEY_MINUTES:-} node $rt/lib/settings.mjs RT_SURVEY_COVERAGE_MINUTES) || exit 1
+  limit=(timeout -k 10 "$((survey_minutes * 60))")
+fi
+# The product's suite and lanes (RT_TEST_COMMAND, RT_TEST_REPORT, RT_TEST_LANES): the launcher's values (RUN_TEST_*)
+# go to product.mjs alone, never to the lanes' tests. All three empty is the app's pretest, then Vitest.
+suite_command=$(RT_TEST_COMMAND=${RUN_TEST_COMMAND:-} node $rt/lib/product.mjs --fact testCommand) || exit 1
+suite_report=$(RT_TEST_REPORT=${RUN_TEST_REPORT:-} node $rt/lib/product.mjs --fact testReport) || exit 1
+product_lanes=$(RT_TEST_LANES=${RUN_TEST_LANES:-} node $rt/lib/product.mjs --fact testLanes) || exit 1
+# Each lane's name and what it runs, a package script or cmd:<command> (#458), NUL-terminated.
+lane_list=$(mktemp)
+RT_TEST_LANES=${RUN_TEST_LANES:-} node $rt/lib/seams/lanes.mjs > "$lane_list" || exit 1
+lane_scripts=
+while IFS= read -r -d '' name && IFS= read -r -d '' run; do [ "${run#cmd:}" = "$run" ] && lane_scripts=1; done < "$lane_list"
+# The lint, format and type checks (#460): check_lint, check_format and check_typecheck, each a script, cmd: or absent:.
+check_list=$(mktemp)
+RT_LINT=${RUN_LINT:-} RT_FORMAT_CHECK=${RUN_FORMAT_CHECK:-} RT_FORMAT_FIX=${RUN_FORMAT_FIX:-} RT_TYPECHECK=${RUN_TYPECHECK:-} node $rt/lib/seams/checks.mjs --app "$app" --out "$src/report/checks.json" > "$check_list" || exit 1
+while IFS= read -r -d '' name && IFS= read -r -d '' run; do
+  printf -v "check_$name" '%s' "$run"
+  case "$run" in cmd:* | absent:*) ;; *) lane_scripts=1 ;; esac
+done < "$check_list"
+if [ "${suite_command#cmd:}" != "$suite_command" ] && [ -n "$suite_report" ] && [ "$suite_report" != none ] && [ "${suite_report#junit-xml:}" = "$suite_report" ]; then
+  echo "!! RT_TEST_COMMAND=$suite_command is read by its exit alone: RT_TEST_REPORT=$suite_report has no report to read (#458)" >&2
+  exit 1
+fi
+if [ "${suite_report#junit-xml:}" != "$suite_report" ] && { [ -z "$suite_command" ] || [ "$suite_command" = none ]; }; then
+  echo "!! RT_TEST_REPORT=$suite_report reads the reports a command writes: RT_TEST_COMMAND names none (#459)" >&2
+  exit 1
+fi
+# The product adapter's words (#1935), asked only where a lane runs a package script (#457): the manager's run command,
+# the word before a script's arguments, the words before a package's binary. A local run's prepare command stands in for a
+# lockfile the root lacks, as the lane brief reads it (#456).
+pm=
+run_sep=
+if [ -n "$lane_scripts" ] || { [ "$suite_command" != none ] && [ "${suite_command#cmd:}" = "$suite_command" ] && { [ -n "$suite_command" ] || [ "$suite_report" != none ]; }; }; then
+  words=$(RT_PRODUCT_ADAPTER=${RUN_PRODUCT_ADAPTER:-} RT_INSTALL_COMMAND=${RUN_INSTALL_COMMAND:-} node $rt/ci/runner-tag.mjs --words ${RUN_PREPARE_COMMAND:+--prepared}) || exit 1
+  { IFS= read -r pm && IFS= read -r run_sep && read -r -a exec_words; } <<< "$words"
+  vitest_bin=("${exec_words[@]}" vitest)
+fi
+# The system's lanes run, or skip where the system is not tested (RT_SYSTEM_LANES); report.mjs reads it as SYSTEM_LANES.
+system_lanes=$(RT_DEPLOYMENT=${RUN_DEPLOYMENT:-} RT_SYSTEM_LANES=${RUN_SYSTEM_LANES:-} node $rt/lib/product.mjs --system-lanes) || exit 1
+if [ "${RUN_APP_ENV_SECRET:-}" != none ]; then
+  printf '%s\n' "${APP_ENV:?APP_ENV is not set}" > "$app/.env"
+fi
+started=$(date +%s)
+# The two system lanes side by side on a cloud run's own machine; a local run's box is shared with other lanes (#1228).
+system_together=0
+[ "$local_run" = 1 ] || system_together=1
+
+# Test Tiers: an affected selection hands its paths to ONE `vitest related`, and a car's system lanes their files in $picks
+# (#1229); a helper that fails keeps nothing, so all run.
+vitest_mode=(run)
+related=()
+paths=$(mktemp)
+picks=$(mktemp -d)
+if node $rt/ci/run-scope.mjs --selection $rt/ci/test-selection.json --app "$app" --command "$suite_command" --report "$suite_report" --coverage "${VITEST_COVERAGE:-0}" --lanes "$picks" --system-lanes "${system_lanes:-run}" --rt "$rt" --out "$src/report/test-selection.json" > "$paths"; then
+  while IFS= read -r -d '' p; do related+=("$p"); done < "$paths"
+else
+  rm -f "$src/report/test-selection.json" "$picks"/*
+fi
+[ "${#related[@]}" -gt 0 ] && vitest_mode=(related ${related[@]+"${related[@]}"} --run)
+
+system_lane() { # system_lane <name> <test dir>
+  local tests=("$2/*.test.mjs" "$2/*.test.ts") p
+  if [ -n "${picks:-}" ] && [ -f "$picks/$1" ]; then
+    tests=()
+    while IFS= read -r -d '' p; do tests+=("$p"); done < "$picks/$1"
+    if [ "${#tests[@]}" = 0 ]; then
+      printf '%s\n' "affected: no test file of this lane covers the change" "ℹ tests 0" "ℹ pass 0" "ℹ fail 0" > "$src/report/$1.txt"
+      echo 0 > "$src/report/$1.status"
+      return
+    fi
+  fi
+  if [ -d "$2" ]; then
+    # A coverage build's LCOV (#741) from every process's raw coverage, never Node's own merge, which reads them in
+    # the order they ended (#981); moved into coverage/ once Vitest has ended.
+    v8=()
+    [ "${VITEST_COVERAGE:-0}" = 1 ] && v8=(env "NODE_V8_COVERAGE=$src/report/v8-$1")
+    # The release into main traces what each test reaches (#1511), the tracer imported first: it cost more than a tenth of
+    # the lanes' time, so no other run does, and never a narrowed run or a coverage build.
+    reach=()
+    if [ ! -f "${picks:-}/$1" ] && [ "${VITEST_COVERAGE:-0}" != 1 ] && [ -f "$rt/ci/reach-trace.mjs" ] && grep -qs '"release": true' "$rt/ci/static-context.json"; then
+      reach=(env "RT_TEST_REACH=$src/report/reach-$1" "NODE_OPTIONS=${NODE_OPTIONS:+$NODE_OPTIONS }--import=$PWD/$rt/ci/reach-trace.mjs")
+    fi
+    # The image's pnpm has no login, so its own tests run here; every other tool stays a stub (ci/test/fixtures/).
+    RT_TEST_REAL_TOOLS=${RT_TEST_REAL_TOOLS:-pnpm} ${v8[@]+"${v8[@]}"} ${reach[@]+"${reach[@]}"} node --test --import ./$rt/lib/test-names.mjs "${tests[@]}" > "$src/report/$1.txt" 2>&1
+    echo $? > "$src/report/$1.status"
+    if [ "${#v8[@]}" -gt 0 ]; then
+      node ./$rt/ci/v8-lcov.mjs "$src/report/v8-$1" "$src/report/system-$1.lcov" >> "$src/report/$1.txt" 2>&1
+      rm -rf "$src/report/v8-$1"
+    fi
+  else
+    echo "no $2: the system's lane has no tests" > "$src/report/$1.txt"
+    echo 1 > "$src/report/$1.status"
+  fi
+}
+run_check() { # run_check <name> <folder> <script, cmd:<command> or absent:<why>>
+  case "$3" in
+    absent:*) echo "${3#absent:}" > "$src/report/$1.txt"; echo absent > "$src/report/$1.status"; return ;;
+    cmd:*) (cd "$2" && sh -c "${3#cmd:}") < /dev/null > "$src/report/$1.txt" 2>&1 ;;
+    *) (cd "$2" && "$pm" run "$3") > "$src/report/$1.txt" 2>&1 ;;
+  esac
+  echo $? > "$src/report/$1.status"
+}
+
+# A failed lane's or check's last 20 lines after its line in the log, as prepare's, or that it wrote none (#2115).
+failed_tail() { # failed_tail <report name>
+  case "$(cat "$src/report/$1.status" 2>/dev/null)" in 0|absent|skipped) return 0 ;; esac
+  if [ -s "$src/report/$1.txt" ]; then tail -n 20 "$src/report/$1.txt"; else echo "no output"; fi
+}
+
+cpu_mark tests start
+# The format lane from the root, a job of its own started before anything writes into the tree.
+run_check format . "$check_format" &
+format=$!
+
+(
+  run_check lint "$app" "$check_lint"
+  run_check typecheck "$app" "$check_typecheck"
+  # Skipped, the system is tested where it lives; here, that it starts and is the copy it was (#1810).
+  if [ "$system_lanes" = skip ]; then
+    for l in reviewer ci; do echo "skipped: tested where the system lives" > "$src/report/$l.txt"; echo skipped > "$src/report/$l.status"; done
+    node $rt/ci/system-smoke.mjs --out "$src/report/smoke.json" > "$src/report/smoke.txt" 2>&1
+    echo $? > "$src/report/smoke.status"
+    node $rt/ci/copy-integrity.mjs --check --root "$src" --out "$src/report/copy.json" > "$src/report/copy.txt" 2>&1
+    echo $? > "$src/report/copy.status"
+  elif [ "${system_together:-0}" = 1 ]; then
+    system_lane reviewer $rt/cloud-reviewer/test &
+    reviewer=$!
+    system_lane ci $rt/ci/test
+    wait "$reviewer"
+  else
+    system_lane reviewer $rt/cloud-reviewer/test
+    system_lane ci $rt/ci/test
+  fi
+) &
+side=$!
+
+# The product's extra lanes (RT_TEST_LANES), one after another from the root: a missing script fails its lane, never skips.
+(
+  while IFS= read -r -d '' name && IFS= read -r -d '' run; do
+    if [ "${run#cmd:}" = "$run" ]; then "$pm" run "$run"; else sh -c "${run#cmd:}"; fi < /dev/null > "$src/report/lane-$name.txt" 2>&1
+    echo $? > "$src/report/lane-$name.status"
+  done < "$lane_list"
+) &
+lanes=$!
+
+# Static analysis beside Vitest; its exit status decides nothing (report.mjs reads the results through the ratchet).
+# `timeout` is above run.mjs's MAX_LIMIT_MS, and the results folder is emptied first: a result is this run's own.
+rm -rf "$src/report/static"
+(
+  RT_IMPORT_ROOTS=${RUN_IMPORT_ROOTS:-} RT_PRODUCT_ADAPTER=${RUN_PRODUCT_ADAPTER:-} RT_GATES=${RUN_GATES:-} timeout -k 10 330 node $rt/ci/static/run.mjs --report "$src/report" > "$src/report/static.txt" 2>&1
+  echo "the stage's exit status: $?" >> "$src/report/static.txt"
+  cpu_mark static end
+) &
+static=$!
+
+# No `pnpm test -- ...`: pnpm passes the `--` to vitest as an argument. This machine is the run's alone: VITEST_WORKERS.
+# A coverage build raises the default budget to 15 s, which a test that names its own keeps unscaled, and reruns a
+# failed test once (#1883): instrumented code is about twice as slow, and the verdict on correctness is the uncovered
+# runs'. vitest-retries.mjs names what passed only on the rerun. It measures code by its extension: an `include` of
+# src/** counted images and Markdown, and left functions/ out.
+coverage=()
+if [ "${VITEST_COVERAGE:-0}" = 1 ]; then
+  coverage=(--coverage.enabled --coverage.provider=v8 --coverage.reportOnFailure
+    --coverage.reporter=json-summary --coverage.reporter=json --coverage.reporter=html --coverage.reporter=lcovonly --coverage.reportsDirectory="$src/report/coverage"
+    '--coverage.include=src/**/*.{js,jsx,mjs,cjs,ts,tsx}' '--coverage.include=functions/**/*.{js,mjs,ts}'
+    '--coverage.exclude=src/test/**' '--coverage.exclude=**/*.generated.*' '--coverage.exclude=**/*.d.ts'
+    --testTimeout=15000 --retry=1)
+fi
+export VITEST_RETRIES=$src/report/vitest-retries.json
+rm -f "$VITEST_RETRIES"
+vitest_args=(--maxWorkers="$workers" --silent=passed-only ${coverage[@]+"${coverage[@]}"} --reporter=default --reporter=json --outputFile.json="$src/report/vitest.json" --reporter="$ws/$rt/ci/vitest-retries.mjs")
+# The product's main suite: a command runs with `pnpm run` (`npm run`), pre<script> first; RT_TEST_REPORT=none
+# reads no report, its exit status alone the verdict; RT_TEST_COMMAND=none runs nothing ("no tests ran"); cmd:<command>
+# runs in the shell, its exit the verdict, the selection handed in as RT_SCOPE and RT_CHANGED_FILE (#458).
+if [ -z "$suite_command" ] && [ -z "$suite_report" ]; then
+  (cd "$app" && "$pm" run pretest && ${limit[@]+"${limit[@]}"} "${vitest_bin[@]}" "${vitest_mode[@]}" "${vitest_args[@]}") 2>&1 | tee "$src/report/vitest.txt"
+  vitest=${PIPESTATUS[0]}
+elif [ "$suite_command" = none ] || { [ -z "$suite_command" ] && [ "$suite_report" = none ]; }; then
+  echo "no tests ran: RT_TEST_COMMAND is ${suite_command:-unset} and RT_TEST_REPORT ${suite_report:-unset}" | tee "$src/report/vitest.txt"
+  vitest=none
+elif [ "${suite_command#cmd:}" != "$suite_command" ]; then
+  for p in ${related[@]+"${related[@]}"}; do echo "$p"; done > "$src/report/changed-files.txt"
+  run_scope=full
+  [ "${#related[@]}" -gt 0 ] && run_scope=affected
+  (cd "$app" && export RT_SCOPE=$run_scope RT_CHANGED_FILE=$src/report/changed-files.txt && ${limit[@]+"${limit[@]}"} sh -c "${suite_command#cmd:}") 2>&1 | tee "$src/report/vitest.txt"
+  vitest=${PIPESTATUS[0]}
+elif [ -z "$suite_command" ]; then
+  (cd "$app" && "$pm" run pretest && ${limit[@]+"${limit[@]}"} "${vitest_bin[@]}" "${vitest_mode[@]}" "${vitest_args[@]}") 2>&1 | tee "$src/report/vitest.txt"
+  vitest=${PIPESTATUS[0]}
+elif [ "$suite_report" = none ] || [ "${suite_report#junit-xml:}" != "$suite_report" ]; then
+  (cd "$app" && ${limit[@]+"${limit[@]}"} "$pm" run "$suite_command") 2>&1 | tee "$src/report/vitest.txt"
+  vitest=${PIPESTATUS[0]}
+elif [ "${vitest_mode[0]}" = related ]; then
+  (cd "$app" && "$pm" run --if-present "pre$suite_command" && ${limit[@]+"${limit[@]}"} "${vitest_bin[@]}" "${vitest_mode[@]}" "${vitest_args[@]}") 2>&1 | tee "$src/report/vitest.txt"
+  vitest=${PIPESTATUS[0]}
+else
+  (cd "$app" && ${limit[@]+"${limit[@]}"} "$pm" run "$suite_command" ${run_sep:+"$run_sep"} "${vitest_args[@]}") 2>&1 | tee "$src/report/vitest.txt"
+  vitest=${PIPESTATUS[0]}
+fi
+cpu_mark suite end
+wait "$side"
+# The traced lanes' map (#1511), kept in the report; the records go, never the run's verdict.
+reach_dirs=("$src"/report/reach-*)
+if [ -d "${reach_dirs[0]}" ]; then
+  node $rt/ci/reach-map.mjs --collect "${reach_dirs[@]}" --commit "${RUN_COMMIT:-unknown}" --out "$src/report/test-reach.json" > "$src/report/test-reach.txt" 2>&1
+  echo "== $(tail -1 "$src/report/test-reach.txt")"
+  rm -rf "${reach_dirs[@]}"
+fi
+wait "$lanes"
+wait "$static"
+wait "$format"
+# The JUnit reports this run wrote, raw, into the report folder (#459): report.mjs and the journal read them there.
+node $rt/ci/junit.mjs --keep "$src/report" --app "$app" --since "$started" --suite "$suite_report" --lanes "$product_lanes" || echo "!! the JUnit reports were not kept: the report reads them as unavailable"
+# Vitest empties coverage/ as it starts, so the system lanes' LCOV joins it only now.
+for file in "$src"/report/system-*.lcov; do [ -f "$file" ] && mkdir -p "$src/report/coverage" && mv "$file" "$src/report/coverage/"; done
+# The tools that wait for the tests (AFTER_TESTS) read this run's LCOV, in the first pass's budget.
+RT_IMPORT_ROOTS=${RUN_IMPORT_ROOTS:-} RT_PRODUCT_ADAPTER=${RUN_PRODUCT_ADAPTER:-} RT_GATES=${RUN_GATES:-} timeout -k 10 330 node $rt/ci/static/run.mjs --report "$src/report" --after-tests >> "$src/report/static.txt" 2>&1
+echo "the after-tests pass's exit status: $?" >> "$src/report/static.txt"
+# The readers strip it from an app at `.`'s paths; exported once the lanes, whose tests read the image's /app, have ended.
+export RUN_WORKSPACE=$ws
+
+lint_line=$(grep -E '[0-9]+ problems?' "$src/report/lint.txt" | tail -1)
+[ "$(cat "$src/report/lint.status")" = absent ] && lint_line=absent
+echo "== lint: ${lint_line:-no problems}"
+failed_tail lint
+echo "== format: $(node $rt/ci/report.mjs --format "$src/report" 2>/dev/null || echo 'not read')"
+failed_tail format
+app_src=$app/src
+echo "== typecheck: $(grep -c 'error TS' "$src/report/typecheck.txt" || true) errors · $(node $rt/ci/report.mjs --type-checked "$app_src" 2>/dev/null || echo 'type-checked source files: not counted')"
+failed_tail typecheck
+for l in reviewer ci; do echo "== $l lane: $(grep -E '^(ℹ (pass|fail|duration_ms) |skipped: )' "$src/report/$l.txt" | tr '\n' ' ')"; done
+if [ "$system_lanes" = skip ]; then echo "== $(tail -1 "$src/report/smoke.txt")"; echo "== $(head -1 "$src/report/copy.txt")"; fi
+while IFS= read -r -d '' name && IFS= read -r -d '' run; do echo "== product lane $name ($run): exit $(cat "$src/report/lane-$name.status" 2>/dev/null || echo 'not reported')"; failed_tail "lane-$name"; done < "$lane_list"
+# For the log only: report.mjs takes the same reading for the verdict. STATIC_CONTEXT and RT_GATES are set on these
+# command lines ONLY, never exported: a lane's fixture that read the release mark or the gates would judge otherwise.
+RT_GATES=${RUN_GATES:-} STATIC_CONTEXT=$rt/ci/static-context.json node $rt/ci/static/ratchet.mjs --report "$src/report" || true
+
+cpu_mark report start
+LINT_STATUS=$(cat "$src/report/lint.status") FORMAT_STATUS=$(cat "$src/report/format.status") TYPECHECK_STATUS=$(cat "$src/report/typecheck.status") REVIEWER_STATUS=$(cat "$src/report/reviewer.status") CI_STATUS=$(cat "$src/report/ci.status") \
+  SUITE_COMMAND=$suite_command SUITE_REPORT=$suite_report PRODUCT_LANES=$product_lanes SYSTEM_LANES=$system_lanes \
+  APP_SRC=$app_src TYPING_CONTEXT=$rt/ci/typing-context.json CHANGED_LINES=$rt/ci/changed-lines.json STATIC_CONTEXT=$rt/ci/static-context.json RT_GATES=${RUN_GATES:-} VITEST_STATUS=$vitest RUN_SECONDS=$(($(date +%s) - started)) RUN_VERSION=$(cat VERSION 2>/dev/null) \
+  node $rt/ci/report.mjs "$src/report" || echo "$rt/ci/report.mjs failed: the run stays FAILED"
+uploaded=1
+node $rt/ci/upload-report.mjs "$src/report" "${REPORTS_BUCKET}" "${RUN_DIR}" || { uploaded=0; echo "== the report did not upload: the verdict stands, but there is no report for this run"; }
+# The quality data into BigQuery and the inbox (RUN_INBOX; empty puts none): a warning on failure, never the verdict.
+# RUN_JOURNAL=host: an image run on this machine, whose journal local-run.sh writes from the host (rt#823 L10).
+if [ -f $rt/quality/write-test-run.mjs ] && [ "${RUN_JOURNAL:-}" != host ]; then
+  node $rt/quality/write-test-run.mjs --report "$src/report" --run "${RUN_DIR}" --uploaded "$uploaded" --inbox "${RUN_INBOX:-}" || true
+fi
+exit "$(cat "$src/report/status")"

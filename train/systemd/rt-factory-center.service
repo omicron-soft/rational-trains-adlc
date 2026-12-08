@@ -1,0 +1,17 @@
+# The Factory Center hub, every project of this machine on one address (#2011), from a deployment's dispatcher worktree,
+# which every update moves: on new code the hub exits non-zero and systemd starts it again.
+# Laid by node rational-trains/train/machine.mjs --hub [--dry-run], which writes ExecStart's node, hub, port and checkouts.
+[Unit]
+Description=Rational Trains Factory Center hub: every project of this machine on one address
+
+[Service]
+Type=simple
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=RT_HUB_SUPERVISED=1
+ExecStart=node train/ops/hub.mjs --port 8787
+Restart=always
+RestartSec=5
+RestartPreventExitStatus=78
+
+[Install]
+WantedBy=default.target

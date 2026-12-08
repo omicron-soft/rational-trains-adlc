@@ -1,0 +1,17 @@
+[
+  { "name": "sha", "type": "STRING", "mode": "REQUIRED", "description": "A first-parent commit of main (#1085): a PR's merge, a train's release, or a commit pushed straight to main." },
+  { "name": "committed_at", "type": "TIMESTAMP", "mode": "NULLABLE", "description": "Its committer date: the week it falls in." },
+  { "name": "parents", "type": "INTEGER", "mode": "NULLABLE", "description": "How many parents it has. Its lines are its diff against the first parent either way, so a merge counts the whole PR it brought in." },
+  { "name": "subject", "type": "STRING", "mode": "NULLABLE", "description": "On the commit's own row: the first line of its message, which names the PR and its branch (a train's release is from train/...)." },
+  { "name": "path", "type": "STRING", "mode": "NULLABLE", "description": "Null on the commit's own row; a file's path on each of its file rows (a rename's new path). No class is stored." },
+  { "name": "previous_path", "type": "STRING", "mode": "NULLABLE", "description": "A renamed file's path before." },
+  { "name": "additions", "type": "INTEGER", "mode": "NULLABLE", "description": "Lines added: the commit's (its own row) or the file's. 0 for a binary file." },
+  { "name": "deletions", "type": "INTEGER", "mode": "NULLABLE", "description": "Lines deleted: the commit's (its own row) or the file's. 0 for a binary file." },
+  { "name": "recorded_at", "type": "TIMESTAMP", "mode": "REQUIRED", "description": "When this row was written. The partition column." },
+  { "name": "source", "type": "STRING", "mode": "REQUIRED", "description": "The writer: backfill-railgun.mjs --main." },
+  { "name": "repo", "type": "STRING", "mode": "NULLABLE", "description": "The repository (owner/name) of the deployment that wrote the row (#1638): stamped by the journal's one writer, and only for a deployment that names itself (RT_DEPLOYMENT, #1635). NULL is the first deployment's: its writers never set it, and its rows are not backfilled." },
+  { "name": "rt_version", "type": "STRING", "mode": "NULLABLE", "description": "The version of the system whose code wrote the row (#1749): the semver in the writing checkout's own version file under rational-trains/ (#1746), stamped by the journal's one writer; a cloud build's from the tree it was given. NULL for a row written before the column, or when that file is missing or not semver: never a guess." },
+  { "name": "plugin_version", "type": "STRING", "mode": "NULLABLE", "description": "The version of the Claude Code plugin that ran the process that did the work (#939): the semver in the manifest under CLAUDE_PLUGIN_ROOT, stamped by the journal's one writer; a station or a collector stamps the producer's, from its file or its logged verdict, never its own. NULL where no plugin ran it, the manifest is unreadable, or the producer carried none: never a guess." },
+  { "name": "node_version", "type": "STRING", "mode": "NULLABLE", "description": "The Node.js version of the process that did the work (#939), as process.versions.node gives it, stamped like plugin_version: the producer's, never the station's or the collector's. NULL for a row written before the column, or a producer that carried none." },
+  { "name": "settings_digest", "type": "STRING", "mode": "NULLABLE", "description": "The settings digest of the process that did the work (#938, #939): settings_snapshots holds its rows under this digest. Stamped like plugin_version: the producer's, never the station's or the collector's. NULL for a row written before the column, or a producer that carried none." }
+]

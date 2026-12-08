@@ -1,0 +1,35 @@
+{
+  "contract": 1,
+  "kind": "result",
+  "seam": "prepare",
+  "adapter": {
+    "id": "uv-sync",
+    "version": "1.0.0"
+  },
+  "source": {
+    "commit": "0123456789abcdef0123456789abcdef01234567",
+    "tree": "89abcdef0123456789abcdef0123456789abcdef"
+  },
+  "scope": {
+    "mode": "full"
+  },
+  "component": null,
+  "target": null,
+  "environment": null,
+  "channel": null,
+  "tool": {
+    "version": "0.5.11",
+    "config": null
+  },
+  "state": "passed",
+  "payload": {
+    "exit": 0,
+    "outputs": [
+      {
+        "path": ".venv",
+        "made": true
+      }
+    ],
+    "seconds": 4.2
+  }
+}

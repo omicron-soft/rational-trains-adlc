@@ -1,0 +1,1 @@
+{ "checks": ["pytest (3.12)", "bandit"], "timeoutMinutes": 5 }

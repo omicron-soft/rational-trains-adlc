@@ -1,0 +1,13 @@
+node_modules/
+rational-trains.env
+# What ci/cloud-test.sh writes into the upload only, never into the tree: rt#92
+ci/flag-context.json
+ci/static-context.json
+ci/gitleaks-commits.json
+ci/typing-context.json
+ci/changed-lines.json
+ci/test-selection.json
+ci/public-paths-previous.json
+ci/factory-era.tgz
+ci/static-adapters.json
+ci/static-adapters/

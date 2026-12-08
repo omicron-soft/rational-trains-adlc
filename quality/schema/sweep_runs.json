@@ -1,0 +1,130 @@
+[
+  {
+    "name": "run_id",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "The sweep's folder in the reports bucket, e.g. 2026-10-09T01-30-00Z_main_e25802ae_sweep_ab12cd: the key."
+  },
+  {
+    "name": "recorded_at",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED",
+    "description": "When this row was written. Append-only: read sweep_runs_latest, the newest row per run."
+  },
+  {
+    "name": "started_at",
+    "type": "TIMESTAMP",
+    "mode": "NULLABLE",
+    "description": "When the sweep was submitted (from the run id). The partition column."
+  },
+  {
+    "name": "branch",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "commit",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "The commit swept, short; -dirty when the worktree had uncommitted changes."
+  },
+  {
+    "name": "label",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "The caller's label: close-out, a train, a polish session."
+  },
+  {
+    "name": "target",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "local (the worktree built against dev and served inside the build), or the app's preview URL swept."
+  },
+  {
+    "name": "verdict",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "PASSED, FAILED (a P1), or NO-REPORT (the sweep did not finish)."
+  },
+  {
+    "name": "p1",
+    "type": "INT64",
+    "mode": "NULLABLE",
+    "description": "Findings graded P1: a page or action broken or unreachable on a profile."
+  },
+  {
+    "name": "p2",
+    "type": "INT64",
+    "mode": "NULLABLE",
+    "description": "Findings graded P2: a clear visible defect with a way round."
+  },
+  {
+    "name": "p3",
+    "type": "INT64",
+    "mode": "NULLABLE",
+    "description": "Findings graded P3: polish."
+  },
+  {
+    "name": "profiles",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "The profiles swept, comma-separated."
+  },
+  {
+    "name": "pages",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "The pages swept, comma-separated."
+  },
+  {
+    "name": "exit_code",
+    "type": "INT64",
+    "mode": "NULLABLE",
+    "description": "The Cloud Build submission's exit code."
+  },
+  {
+    "name": "build_seconds",
+    "type": "INT64",
+    "mode": "NULLABLE",
+    "description": "The build's run time, startTime to finishTime. Not the billed time: Cloud Build bills from createTime, provision_seconds earlier (#1029)."
+  },
+  {
+    "name": "provision_seconds",
+    "type": "INT64",
+    "mode": "NULLABLE",
+    "description": "The billed wait for a machine before the build ran, createTime to startTime (#1029; about 50 s). NULL on rows written before 2026-10-22."
+  },
+  {
+    "name": "wall_seconds",
+    "type": "INT64",
+    "mode": "NULLABLE",
+    "description": "The wrapper's time, upload and wait included."
+  },
+  {
+    "name": "cost_usd",
+    "type": "NUMERIC",
+    "mode": "NULLABLE",
+    "description": "(build_seconds + provision_seconds) at E2_HIGHCPU_8's rate in europe-central2 (Cloud Build, paid from the credits). Rows written before 2026-10-22 priced build_seconds alone and are ~30 % low (#1029); they are not rewritten."
+  },
+  {
+    "name": "report_url",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "The one-page report: findings by severity and every screenshot."
+  },
+  {
+    "name": "repo",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "The repository (owner/name) of the deployment that wrote the row (#1638): stamped by the journal's one writer, and only for a deployment that names itself (RT_DEPLOYMENT, #1635). NULL is the first deployment's: its writers never set it, and its rows are not backfilled."
+  },
+  {
+    "name": "rt_version",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "The version of the system whose code wrote the row (#1749): the semver in the writing checkout's own version file under rational-trains/ (#1746), stamped by the journal's one writer; a cloud build's from the tree it was given. NULL for a row written before the column, or when that file is missing or not semver: never a guess."
+  },
+  { "name": "plugin_version", "type": "STRING", "mode": "NULLABLE", "description": "The version of the Claude Code plugin that ran the process that did the work (#939): the semver in the manifest under CLAUDE_PLUGIN_ROOT, stamped by the journal's one writer; a station or a collector stamps the producer's, from its file or its logged verdict, never its own. NULL where no plugin ran it, the manifest is unreadable, or the producer carried none: never a guess." },
+  { "name": "node_version", "type": "STRING", "mode": "NULLABLE", "description": "The Node.js version of the process that did the work (#939), as process.versions.node gives it, stamped like plugin_version: the producer's, never the station's or the collector's. NULL for a row written before the column, or a producer that carried none." },
+  { "name": "settings_digest", "type": "STRING", "mode": "NULLABLE", "description": "The settings digest of the process that did the work (#938, #939): settings_snapshots holds its rows under this digest. Stamped like plugin_version: the producer's, never the station's or the collector's. NULL for a row written before the column, or a producer that carried none." }
+]

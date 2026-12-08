@@ -1,0 +1,34 @@
+{
+  "privacy": {
+    "usageStatisticsEnabled": false
+  },
+  "context": {
+    "fileFiltering": {
+      "enableRecursiveFileSearch": false
+    }
+  },
+  "tools": {
+    "core": [
+      "read_file",
+      "grep_search",
+      "glob",
+      "list_directory"
+    ]
+  },
+  "modelConfigs": {
+    "aliases": {
+      "gemini-4-argon": {
+        "extends": "chat-base",
+        "modelConfig": {
+          "model": "gemini-4-argon",
+          "generateContentConfig": {
+            "thinkingConfig": {
+              "includeThoughts": true,
+              "thinkingLevel": "HIGH"
+            }
+          }
+        }
+      }
+    }
+  }
+}

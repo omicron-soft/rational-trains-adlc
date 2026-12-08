@@ -1,0 +1,27 @@
+# Cloud Build config for the cloud reviewer's image (#465). Submitted by deploy.sh.
+# Runs as reviewer-builder, which can only read the build's source bucket, push
+# to RT_RUNNER_REPOSITORY and write logs; the default compute account holds no roles in
+# this organization and is not widened for this.
+#
+# A template (#944): {{project}} and the other names in double braces are
+# this deployment's, filled in from rational-trains/lib/config.mjs by the script that
+# submits it (node rational-trains/lib/config.mjs --render <this file>), which sends the
+# rendered copy. Cloud Build's own $BUILD_ID and ${_SUBSTITUTIONS} are its own.
+#
+# The source deploy.sh submits is rational-trains/ (#1444): the image carries
+# the system's lib/, prompts/ and defaults beside the reviewer, so the
+# Dockerfile is named by its place in that context.
+steps:
+  # The build pushes a commit's tag alone: a version tag is deploy.sh's, after its checks (#943).
+  - name: gcr.io/cloud-builders/docker:20.10.24@sha256:2d89b48c704ddcc4a199dd1cc70c21813fb675227600f19cb77e5bbf368012bc
+    entrypoint: bash
+    env: ['IMAGE=${_IMAGE}']
+    args: ['-c', 'case "$${IMAGE##*:}" in v[0-9]*|rt-v[0-9]*) echo "$${IMAGE} names a version: the build pushes a commit tag alone, and deploy.sh publishes the version after its checks" >&2; exit 1 ;; esac']
+  - name: gcr.io/cloud-builders/docker:20.10.24@sha256:2d89b48c704ddcc4a199dd1cc70c21813fb675227600f19cb77e5bbf368012bc
+    args: ['build','--platform', 'linux/amd64', '-f', 'cloud-reviewer/Dockerfile', '-t', '${_IMAGE}', '.']
+images: ['${_IMAGE}']
+serviceAccount: projects/{{project}}/serviceAccounts/reviewer-builder@{{project}}.iam.gserviceaccount.com
+options:
+  # A user-managed build account needs its logs somewhere it may write;
+  # Cloud Logging is that place, and the console's build history reads it.
+  logging: CLOUD_LOGGING_ONLY

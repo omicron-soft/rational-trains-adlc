@@ -1,0 +1,15 @@
+{
+  "contract": 1,
+  "kind": "declaration",
+  "seam": "static",
+  "adapter": { "id": "pyprint", "version": "1.0.0" },
+  "invoke": { "profile": "module", "argv": ["./pyprint.mjs"] },
+  "enforcement": "enforce",
+  "spec": {
+    "tool": "pyprint",
+    "format": "findings",
+    "applicable": { "files": ["pyproject.toml"] },
+    "limitMs": 60000,
+    "module": { "file": "pyprint.mjs" }
+  }
+}

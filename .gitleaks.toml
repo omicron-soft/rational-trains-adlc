@@ -1,0 +1,41 @@
+# gitleaks' settings for Rational Trains' own repository (#1612), ready for
+# the day it has one (the move, docs/designs/the-move.md). Until then the first product's
+# .gitleaks.toml, at the product's root, is the one every scan of this
+# repository reads, and this file is read only by the move's rehearsal
+# (rational-trains/move/rehearse.mjs), as the new repository's first scan
+# would read it. On the day it goes to the new repository's root.
+#
+# The rules are gitleaks' own, those of the version the runner image pins
+# (ci/test-runner.Dockerfile). Nothing is added to them here.
+#
+# Below them, what is NOT a leak, each entry with its reason in `description`,
+# as in the first product's file: the static stage counts an allowlist with no description
+# as a finding of its own (suppression-without-reason), and inline
+# `gitleaks:allow` comments are not obeyed (--ignore-gitleaks-allow). Only the
+# entries of the first product's file whose files travel with the move are here: the
+# made-up tokens of the system's own tests. The product's (the app's test
+# fixtures, the landing page's and the MCP Worker's public keys, the old
+# landing page's form key) stay with the product, and the first product's history baseline
+# (.gitleaksignore) does not travel either: none of its findings is in the
+# extracted history (the rehearsal's report says so).
+#
+# A path starts with `(^|/)` and names the file at every place the extracted
+# history has it: today's path and its past names (`git log --follow`).
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Test fixtures of the end-to-end flows' redactor (#667): a JWT whose payload is only a made-up user id, and made-up access and refresh tokens and an apikey, there to prove the redactor cuts them from a failure's text. The file was ci/test/ before #950 moved it under rational-trains/. Never a working token."
+targetRules = ["jwt", "generic-api-key"]
+paths = ['''(^|/)(rational-trains/)?ci/test/e2e\.test\.mjs$''']
+
+[[allowlists]]
+description = "Test fixture of the dispatcher's watch (#839, #882): a wait loop whose command line carries a made-up Bearer token, there to prove that no loop command with credentials reaches a comment. The file was tools/cloud-reviewer/ before #950 moved it under rational-trains/. Never a working token."
+targetRules = ["curl-auth-header"]
+paths = ['''(^|/)((tools|rational-trains)/)?cloud-reviewer/test/train-dispatch\.test\.mjs$''']
+
+[[allowlists]]
+description = "Frozen telemetry requests of the 0.7.15 copy (#562): its --sample car, whose car_key is an HMAC of a made-up car under the public salt 'sample', there to prove the receiver still takes an older client's envelope. Never a key."
+targetRules = ["generic-api-key"]
+paths = ['''(^|/)(rational-trains/)?cloud-reviewer/test/fixtures/telemetry-v1/car-0\.7\.15\.json$''']

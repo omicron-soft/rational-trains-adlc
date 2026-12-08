@@ -1,0 +1,11 @@
+{
+  "vibe-hobbyist": "Not a professional developer; builds small apps for fun with Lovable, Bolt, Cursor or ChatGPT; no paying users; pocket-money budget.",
+  "non-tech-owner": "Non-technical small business owner or product person who commissions software and today pays freelancers or an agency.",
+  "indie-founder": "Indie hacker or solo founder with a small SaaS and some paying users; codes with AI assistants; time is the constraint.",
+  "freelance-agency": "Freelancer or small agency (2–15) delivering client projects; margins depend on delivery speed; clients own the code.",
+  "startup-cto": "CTO or tech lead, seed to Series A, 5–20 engineers; worried about quality debt and AI slop.",
+  "scaleup-em": "Engineering manager or director, 50–300 engineers; CI, review culture, on-call; evaluates tools for teams.",
+  "enterprise-internal": "Internal tools / platform lead in a 1000+ company: back-office apps, integrations, dashboards that never get priority; wants routine handed to an in-house, self-hosted solution.",
+  "enterprise-security": "CISO or security/compliance lead at an EU enterprise or regulated company; decides whether agents may touch code, data and cloud accounts.",
+  "enterprise-exec": "CTO or VP Engineering in a large company; budget, procurement, risk, lock-in, ROI, headcount."
+}

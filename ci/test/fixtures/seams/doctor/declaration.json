@@ -1,0 +1,24 @@
+{
+  "contract": 1,
+  "kind": "declaration",
+  "seam": "doctor",
+  "adapter": {
+    "id": "pnpm",
+    "version": "1"
+  },
+  "invoke": {
+    "profile": "command",
+    "argv": [
+      "node",
+      "../adapter.mjs",
+      "./result.json"
+    ]
+  },
+  "enforcement": "enforce",
+  "spec": {
+    "label": "pnpm installed",
+    "required": true,
+    "fix": "corepack enable pnpm",
+    "platforms": ["linux", "darwin"]
+  }
+}

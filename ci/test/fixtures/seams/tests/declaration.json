@@ -1,0 +1,31 @@
+{
+  "contract": 1,
+  "kind": "declaration",
+  "seam": "tests",
+  "adapter": {
+    "id": "pytest",
+    "version": "1.0.0"
+  },
+  "invoke": {
+    "profile": "command",
+    "argv": [
+      "node",
+      "../adapter.mjs",
+      "./result.json"
+    ]
+  },
+  "enforcement": "enforce",
+  "spec": {
+    "command": "pytest -q --junitxml=junit.xml",
+    "report": {
+      "format": "junit-xml",
+      "path": "junit.xml"
+    },
+    "lanes": [
+      {
+        "name": "api",
+        "command": "pytest -q -k 'api and not slow'"
+      }
+    ]
+  }
+}

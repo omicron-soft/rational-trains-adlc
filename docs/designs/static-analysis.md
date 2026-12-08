@@ -1,0 +1,1291 @@
+# Static analysis: the stage, the baselines and the ratchet
+
+> **Status:** built · **Issue:** #669
+
+**Status:** ACTIVE since #670 (train 0.5.16, "Static Analysis"). #670 built the
+stage and installed every tool but gitleaks, which #673 added (cart 0.5.21.3);
+**each tool is off until its own car switches it on**. The epic is #669. #1256
+(train 0.5.25) gave Rational Trains a gate of its own over `rational-trains/`:
+two more tools, `rt-jscpd` and `rt-max-lines`, with their baselines in the
+system's own folder ([below](#the-systems-own-gate-1256)). Nothing a reader of
+the app sees is changed by any of it.
+
+## Why
+
+A reviewer reads a diff. A tool reads the whole tree, the same way every time:
+a function that grew too tangled, a block pasted a second time, an export
+nobody imports, an import cycle, a known hole in a dependency, HTML built from
+input. The first product had none of that in its test run, only the linter's two rules.
+
+The tools find hundreds of such things in code that is already there. Fixing
+them all first would stop the work for weeks, and switching the tools on
+without fixing them would bury every new finding under the old ones. So the
+stage holds a **ratchet**: what is there today is written down as each tool's
+baseline, and from then on **no car of any train may add a finding of that
+kind**. The count can only stay or go down. Paying the baselines down is the
+Ambulance train's work (#661), not a car's.
+
+## The rules (the owner, 2026-10-13)
+
+1. **The baseline is in the repository, one file per tool:**
+   `.rational/baseline/<tool>.json` for a tool over the
+   product's code, `rational-trains/ci/static/system-baseline/<tool>.json` for
+   one over the system's own (#1256), read only in the system's own
+   repository ([#404](#a-product-never-measures-the-systems-copy-404)). The product's are its calibration, in its
+   own folder since #1550 (decision D12, Discussion 1169), where
+   `RT_STATIC_BASELINES` in `rational-trains.product.conf` says. The old copies
+   of the first product's counts in `rational-trains/ci/static/baseline/` are gone since
+   #878 ([the factory's own baselines](#the-factorys-own-baselines-878)). It holds the tool's mode and, for each
+   rule, the number of findings allowed today. A run compares its counts with
+   the files as they are **on the branch under test**. Nothing is read back
+   from BigQuery to decide a verdict.
+2. **A tool starts in `report`:** it runs, its counts are shown, and it can
+   fail nothing. Its own car writes its baseline and switches it to `enforce`.
+3. **In `enforce`**, a rule whose count is above its baseline **fails the run**
+   and names the rule, the two numbers and where it is. A rule the baseline
+   does not name has a baseline of 0, but for an ESLint complexity rule's
+   excess, which is not held until it is written
+   ([ESLint](static-analysis/eslint.md#the-excess-beside-the-count-1232)).
+   A count below the baseline passes, and
+   the report says the baseline can be lowered, with the command. A car that
+   lowers a count commits the lower baseline in the same PR. **Every release
+   into `main` lowers what the cars did not, and a release run with slack
+   fails** (#1381, [below](#a-release-leaves-no-slack-1381)).
+4. **A tool that broke is not a violation.** One that crashed, ran past its
+   time limit (120 seconds, [or its own](#a-tools-own-time-limit-1418)), or could not reach its database is reported as **did not
+   run**, in red, and fails nothing in a car's run, as a failed BigQuery write
+   fails nothing. The scorecard (#663) counts such runs. **A release into
+   `main` does not open without every enforced tool's result** (#1700,
+   [below](#a-release-needs-every-enforced-tools-result-1700)).
+5. **Time:** the stage runs beside Vitest. Each tool's seconds are printed. The
+   whole cloud run may grow by at most 60 seconds on a clean run.
+6. **Versions are pinned:** the npm tools in the lockfile, the binaries and
+   Semgrep's rules in `rational-trains/ci/test-runner.Dockerfile`. A tool's version is in its
+   result.
+7. **Every suppression carries its reason next to it**, as
+   `src/test/doctrine/allowlist.js` does. That includes a rule the ratchet
+   counts and does not hold (`reportOnly`, below).
+
+## The tools
+
+| tool | what it looks for | installed | switched on by | its page |
+|---|---|---|---|---|
+| `eslint` | complexity, duplicated logic, long files (`eslint-plugin-sonarjs` and ESLint's own rules) | npm, `eslint-plugin-sonarjs` 4.2.2 | #671 | [eslint](static-analysis/eslint.md) |
+| `knip` | unused files, exports and dependencies | npm, `knip` 6.38.0 | #674 | [knip](static-analysis/knip.md) |
+| `semgrep` | security: HTML from input, URLs from input, regular expressions open to ReDoS, secrets in code | the runner image, Semgrep CE 1.178.0 and its open rules at one commit | #672 | [semgrep](static-analysis/semgrep.md) |
+| `osv` | dependencies with a known vulnerability, the Supabase functions' imports included | the runner image, OSV-Scanner 2.6.0 | #676 | [osv](static-analysis/osv.md) |
+| `jscpd` | copy-paste | npm, `jscpd` 5.3.3 | #675 | [jscpd](static-analysis/jscpd.md) |
+| `depcruise` | import cycles and module boundaries | npm, `dependency-cruiser` 18.4.0 | #677 | [depcruise](static-analysis/depcruise.md) |
+| `gitleaks` | secrets: keys, tokens and passwords in a car's commits and in the tree; the whole history once, by hand | the runner image, gitleaks 8.30.1 | #673 | [gitleaks](static-analysis/gitleaks.md) |
+| `deps` | telemetry, **report-only** (#1756): Dependabot's open alerts by severity and the packages behind their latest release by lag; `enforce` is refused. A deployment turns it on with its baseline (the first product: #1763) | the product's package manager (`outdated`) and GitHub's API, with the token `ci-github-alerts-token` | #1756 | [deps](static-analysis/deps.md) |
+| `crapper` | CRAP per function, `CC² × (1 − coverage)³ + CC`, from a coverage build's LCOV: functions above 30, and four metrics; it [waits for the tests](#a-tool-that-waits-for-the-tests-741), and is in `enforce` for the system's own code, which the release queue holds on a coverage build of the tree being merged (#883) | the runner image, crapper by commit (#742) | #743 | [crapper](static-analysis/crapper.md) |
+| `mutator` | the mutation score of the source files changed since the coverage build's base, each with every test that can notice it: survivors, and seven metrics; **report-only** (#690), it [waits for the tests](#a-tool-that-waits-for-the-tests-741), and is on in `report` for the system's own code | the runner image, mutator by commit (#742) | #744 | [mutator](static-analysis/mutator.md) |
+| `rt-jscpd` | copy-paste in **`rational-trains/`** | the app's `jscpd` 5.3.3 | #1256 | [rt-jscpd](static-analysis/rt-jscpd.md) |
+| `rt-max-lines` | files of **`rational-trains/`** above 800 lines of code | the app's ESLint, its built-in `max-lines` | #1256 | [rt-max-lines](static-analysis/rt-max-lines.md) |
+| `rt-tsc` | type errors of the **system's own code**, per TypeScript code (`checkJs`, not strict); in its own repository only | the root's `typescript` 5.9.3 and `@types/node` | #285 | [rt-tsc](static-analysis/rt-tsc.md) |
+
+gitleaks came last, as cart #857 of its own (#673), and is the one tool whose
+car changed the runner image and `rational-trains/ci/cloud-test.sh`: it was
+never installed by #670, and a branch's commits have to be uploaded beside the
+tree, because the cloud run has no `.git`. Its baseline holds no count: every
+rule is at 0, so any finding fails the run. A real secret in the history is
+the owner's to rotate, through an issue that names the rule, the file and the commit,
+never the value.
+
+**This table is for people. The code has no list of tools.** A tool is a file
+in one of the two baseline folders, and the stage finds the tools by reading
+them (a name in both is an unreadable baseline, which fails the run).
+That is deliberate: the six tool cars ran in three lanes at once, and a shared
+list would have been a file every one of them had to edit.
+
+**Formatting is a lane of the run, not a tool of this stage** (#1543). Every
+cloud test run runs the product's `pnpm run format:check` (Prettier, #1540)
+from the repository's root, beside lint, with its own exit status: a file
+Prettier would reformat, or cannot parse, **fails the run**, with no baseline
+and no ratchet, because the reformat left none. The report has a **format**
+tile beside lint and, when it fails, a **Format** section naming every file
+(`format.txt` has Prettier's whole output); the wrapper prints one
+`FORMAT <file>` line per file. **To fix it, run `pnpm run format`** at the
+root and commit the result. **`rational-trains/` is outside it**:
+`.prettierignore` leaves the system to its own lint, with the release files,
+generated files, Markdown and JSON. A product with no `format:check` script
+reads "not on this branch", which fails nothing.
+
+## The system's own gate (#1256)
+
+The tools above read the **product's** code, and their baselines are the
+product's numbers: #1080 hands them to the product's side. Rational Trains had
+no gate over its own code at all, and 12 copies of one timestamp parser grew in
+it unseen (the L1 audit on #962). Two tools now read `rational-trains/` itself:
+
+| | the app's | the system's |
+|---|---|---|
+| copy-paste | `jscpd`, `<app>/.jscpd.json` (`<app>` is the app's folder, `RT_APP_DIR`) | `rt-jscpd`, `rational-trains/.jscpd.json` |
+| files above 800 lines of code | `eslint`'s `max-lines`, `<app>/eslint.config.cjs` | `rt-max-lines`, `rational-trains/eslint.config.mjs` (that one rule) |
+| baseline | `.rational/baseline/` (`RT_STATIC_BASELINES`) | `rational-trains/ci/static/system-baseline/` |
+
+- **The thresholds are the app's** (50 tokens over 5 lines; 800 lines with
+  blank lines and comments skipped), and a test fails if they drift apart.
+- **The configs and the baselines live in the system's folder**, so they move
+  with it when it becomes a repository of its own (#1080). The tools do not:
+  the system installs nothing in a product, and runs the jscpd and ESLint the
+  app installs (`ctx.appBin`); in its own repository, whose app is its root,
+  ESLint is its own devDependency (#2189).
+- **Same ratchet, same rules.** A new copy or a file growing past 800 fails
+  the run; a split or a folded copy lowers the baseline with
+  `ratchet.mjs --update rt-jscpd` (or `rt-max-lines`), which rewrites the file
+  in the folder that has it.
+- **The first baselines** are the counts of 2026-10-21 on `train/0.5.25`,
+  after that train's two system cars (#1246 one time parser, #1247 the five
+  largest files split): 471 duplicated lines, and 1 long file (a test).
+- **A third, [`rt-tsc`](static-analysis/rt-tsc.md)** (#285), type-checks the
+  system's code with the root's `tsconfig.json`, its errors held per
+  TypeScript code ([TypeScript for Rational Trains](typescript.md)).
+- **All three run only where the system is the repository's root**
+  (`SYSTEM_ONLY`, [below](#whether-a-tool-applies-1694-1753)): in a product
+  they are not applicable, and a product holding a copy does not list them
+  at all ([the next section](#a-product-never-measures-the-systems-copy-404)).
+
+### The factory's own baselines (#878)
+
+The system's own repository measures its code the way the first product measures its app
+(#877), and **every baseline it holds is in `ci/static/system-baseline/`**:
+the `rt-` tools, `crapper` and `mutator`, and since #878 `osv`, `gitleaks`,
+`deps` and `jscpd`, each with the factory's own first counts from #878's cloud
+run, and since #880 `eslint` and #881 `knip` (approved by the owner's go on #889, D3).
+
+- **No product folder here.** This repository is the system, and the
+  boundary puts `.rational/` on the product's side, so its
+  `rational-trains.product.conf` says `RT_STATIC_BASELINES=none`. The first product's
+  numbers that stayed in `ci/static/baseline/` after the extraction (#1550),
+  against which `osv`, `gitleaks` and `deps` were judged here, are gone.
+- **`system-baseline/` is read only where the system is the repository's
+  root**, copy record or not: a product holding the system at
+  `rational-trains/`, recorded or laid by hand from an archive, never loads
+  the factory's counts, and its own `osv.json` never meets a second one.
+- **The old place reads as no baselines when it holds none.** An unset
+  `RT_STATIC_BASELINES`, or the old place under `RT_PRODUCT_FACTS=off`, still
+  reads `ci/static/baseline/` and every file a product kept there, as before.
+  Empty or gone, it is no folder rather than an unreadable one, and the run
+  says so: `no baselines (the old place, …ci/static/baseline/, holds none since
+  #878: …)`. A branch that empties it under an unset key is held like any
+  deleted baseline (#1803), so no count leaves without the trailer. A system
+  outside the product's root reads no folder at all: `systemPrefix()` stops it
+  first.
+- **One duplication tool** (D2): here `jscpd` reads the root with the root's
+  `.jscpd.json`, `rt-jscpd`'s config until then, and holds the duplicated
+  lines as `rt-jscpd` did; `rt-jscpd` is `off` here, so no clone is counted
+  twice, and the scorecard's duplication columns, which read `jscpd`, fill
+  ([jscpd](static-analysis/jscpd.md#in-the-systems-own-repository-878)).
+- **`RT_GATES`** in the factory's own `rational-trains.product.conf` names
+  every gate and the tools it holds; a car that switches a tool on adds its
+  name there. The public repository does not ship that file: a checkout of
+  it writes its own before the smoke below can run.
+- **The whole stage is smoked on the real tree** (#887):
+  `ci/test/static-smoke-887.test.mjs` asserts that `RT_GATES` still names the
+  train's required tools, that each static tool it names is applicable here
+  (`notApplicable()` null: its packages in `package.json`, its config at the
+  root, `RT_ESLINT_CONFIG` and `RT_STATIC_SOURCE`'s folders present), and that
+  its baseline is `enforce` (`report` only for an adapter's `REPORT_ONLY`:
+  `deps`, `mutator`). It reads no live count, so CRAP's coverage variance
+  cannot move it. `sqlite-scorecard.test.mjs` then checks, on the scorecard's
+  own fixture, that every such tool's scorecard columns are filled; a tool
+  added to `RT_GATES` is placed there with its columns or as having none.
+
+## The static scope (#879)
+
+ESLint, knip and dependency-cruiser read the folders and the kinds of file
+the product names, two facts of its `rational-trains.product.conf`; the core
+knows no product's layout (#842). Each tool runs from the app's own
+`node_modules/.bin`, so a product installed with npm runs them too.
+
+| fact | what it is | unset |
+|---|---|---|
+| `RT_STATIC_SOURCE` | the folders under `RT_APP_DIR`, separated by spaces | `src`, for all three |
+| `RT_STATIC_EXTENSIONS` | the extensions ESLint and knip's count read, separated by commas | ESLint `--ext .js,.jsx`, knip's count of source files `.js,.jsx,.ts,.tsx` |
+
+- **ESLint** lints the folders with `--ext` the extensions; its second pass
+  (complexity and Halstead) reads the same extensions.
+- **knip** reads its own config's `project`; the scope is the floor its
+  count of files read may not fall below.
+- **dependency-cruiser** cruises the folders whole, every kind of file it
+  parses, set or not: a glob argument would skip its config's `exclude` and
+  `doNotFollow`, so the config narrows the kinds. Only modules under the
+  folders count as the app's own.
+- This repository names its code folders and `.mjs,.js,.ts,.mts`; ESLint runs
+  over them by `eslint.factory.config.mjs` (#880,
+  [the factory's own lint](static-analysis/eslint.md#the-factorys-own-lint-880)),
+  and knip by the root's `knip.config.mjs` (#881,
+  [the factory's own entries](static-analysis/knip.md#the-factorys-own-entries-881)),
+  and dependency-cruiser by the root's `.dependency-cruiser.cjs` (#882,
+  [the factory's own rules](static-analysis/depcruise.md#the-factorys-own-rules-882)).
+- **`RT_ESLINT_CONFIG`** names the ESLint config file under `RT_APP_DIR`
+  that both of ESLint's passes read (`--config`); unset, ESLint's own lookup,
+  the app's `eslint.config.*`.
+- An unset key, and `RT_PRODUCT_FACTS=off`, read exactly as before the fact.
+  The committed file reaches the cloud run with the source; a value set only
+  in the environment does not cross the build, as `RT_IMPORT_ROOTS` does.
+
+## A product never measures the system's copy (#404)
+
+The owner's standing rule of 2026-11-04: in a product that holds the system as a
+copy (`rational-trains.copy` at its root), the copy, `rational-trains/`, is
+never measured. No analyser, ratchet, baseline, report, metric or test run of
+the product reads it, as if it were in `.gitignore`. The system's code is
+measured in one place only, its own repository, by its own trains. It came
+from the first product's cart, its issue 2268: the first product's gates
+blocked a copy refresh on the system's own duplicated lines, on Semgrep
+findings in the system's scripts and on a credential-shaped sample in the
+system's changelog.
+
+The rule lives in the code, so no product can forget it:
+
+- **One definition of the copy**: `copyPrefix()` in `lib/system-root.mjs`
+  answers `rational-trains/` where the record is at the product's root, and
+  nothing where the system is the repository's root; `inCopy(path)` asks of
+  one path. `COPY_FILE` lives there too (`ci/copy-integrity.mjs` re-exports
+  it), and `ratchet.mjs`'s `isCopy()` calls it.
+- **The baseline folders are the product's own alone.** In a copy the
+  stage's folders leave `system-baseline/` out, so the `rt-` tools have no row
+  and the raise check never reads a refresh's change there as a raise. An
+  unset `RT_STATIC_BASELINES`, the old place under `RT_PRODUCT_FACTS=off`, or
+  a folder named inside the copy reads as `none`, never the copy's
+  `ci/static/baseline/` (the system's own counts).
+- **Every finding inside the copy is dropped before it is counted** (`shape()`
+  in `run.mjs`), whatever the tool (eslint, knip, depcruise, semgrep, the
+  tree's gitleaks), and the tool's line says so:
+  `3 findings in rational-trains/, the system's copy, left out: it is measured in its own repository`.
+- **What a filter cannot fix is refused or counted at the source**:
+  - jscpd counts a clone on its first place, and its share is the whole
+    scan's, so a report that names a file of the copy **did not run**, with
+    `add "rational-trains/**" to "ignore" in <the app's .jscpd.json>`; so does
+    a config whose `path` holds the copy with no `ignore` naming it, whose
+    share would count the copy's lines even with no clone there;
+  - depcruise counts `imports` and `unresolved` over the app's own modules
+    (the `src/` ones it counts as `modules`), never a module it followed into
+    the copy (the first product's flag tests import the copy's `ci/flag-context.mjs`);
+  - semgrep drops a target of `.semgrep.yml` inside the copy and passes
+    `--exclude rational-trains` for one that holds it;
+  - gitleaks lets `^rational-trains/` go in the tree scan and drops a commit
+    finding inside the copy;
+  - deps skips a Dependabot alert whose manifest is the copy's.
+- **The first run after this release lowers, never raises**: what the copy
+  had added to a product's counts goes, and the release lowers the baseline
+  to it. The first product's one-time raise of #2268 comes down at the first product's next copy
+  refresh.
+
+What the system cannot do for a product: the product's own lint and format
+scripts, which `run-tests.sh` runs at the product's root. **A product adds
+`rational-trains/` to its ESLint ignores** (`ignores` in its flat config) and
+to `.prettierignore`; a first install writes the `.prettierignore` line
+(`train/setup/bootstrap.mjs`). The copy carries no file a default test glob
+takes (`node --test`, Jest, Vitest; `ci/test/copy-clean-404.test.mjs`), save
+`lib/test-names.mjs`, a public path that, run as a test file, passes with
+none and prints nothing; and no credential-shaped sample in its Markdown,
+save one old entry of `CHANGELOG.md`, a file only the release writes, which
+the release rewords.
+
+## A comments-only proof for a cleanup PR (#2161)
+
+A car that cuts comments out of a folder changes thousands of lines, which no
+reviewer reads. `node rational-trains/ci/static/comment-only.mjs --base <ref>`
+proves instead that **only comments changed** on the branch since its merge
+base with `<ref>` (the train branch, for a car), so such a car may be
+`**Size:** large` with the reason "comments only". A comment-cleanup car's
+Done when calls it; the release queue does not (yet). It reads commits, not
+the working tree.
+
+- **Exit 0**, `comments only: N files (espree <version> from <where>)`, when
+  every changed file passes. **Exit 1**, `not comments only: <file>: <the
+  first difference>`, at the first that does not. **Exit 2** when it cannot
+  tell (no espree, a ref that is not a commit): never "comments only".
+- **`.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.mts`**: both versions parsed with espree
+  (latest ECMAScript, module; `commonjs` for `.cjs`; JSX for `.jsx`, and for a
+  `.js` that parses only with it, both versions in the same mode). Three
+  things must match:
+  - **the tokens**, type and value: a string, an operator, a regex or a
+    template literal changed, a statement removed;
+  - **the program**, the syntax tree without positions: the same tokens can
+    parse differently when a line break moves where one matters
+    (`return /*⏎*/ x` against `return x`);
+  - **the comments a tool reads**, and where: the hashbang, `@ts-*`,
+    `eslint*` (its ` -- reason` aside), `global`, coverage, `prettier-ignore`,
+    the test environment, `#__PURE__`, `nosemgrep`, `jscpd:`, `knip`. Where
+    is the token it stands before and whether it trails a line; for one that
+    acts on the next line (`eslint-disable-next-line`, `@ts-ignore`,
+    `@ts-expect-error`, `prettier-ignore`, …), also how many lines above its
+    code it stands, whether it has a line of its own or trails code (#2192), so
+    a blank line or a comment slipped in between fails. One that acts on its
+    own line (`eslint-disable-line`, a trailing `nosemgrep`) counts no distance.
+- **A parse error in either version fails.**
+- **A `.ts` or `.mts` file** (#306): the tokens and the comments a tool reads
+  are those of the text **as written**, so a changed annotation, an interface
+  member or an `import type` is a difference; only the program comes from
+  parsing the text Node's `stripTypeScriptTypes` leaves
+  (`lib/strip-types.mjs`). They are read in two passes at the same places:
+  the stripped text's, which settles `n! / 2` as a division where Espree alone
+  would start a regex, and the erased types' alone, everything else blanked. Stripped, `const v: number` and `const v: string`
+  are the same tokens, and every comment inside an erased `interface` or
+  `type` is gone, while `tsc` still reads a `@ts-expect-error` there. Beside
+  every erased token, whether a line break stands before or after it must
+  match too (#384): `readonly /* note⏎ */ value` is a property named
+  `readonly` and a mutable `value` to TypeScript, with the same tokens and
+  program; a comment edited there, or a line break between two tokens of code,
+  still passes. A text
+  that does not tokenize, or that Node refuses to strip (an `enum`), fails,
+  naming the file.
+- **`.sh`**: the lines compared with `#` comments and blank lines removed and
+  the indentation trimmed; the shebang is code. A `#` inside quotes, `${…}`,
+  `$(…)` or backticks is code, and so is every line of a heredoc, a line that
+  starts inside a string or after a `\` continuation, and the rest of the file
+  after a heredoc whose word it cannot read.
+- **`.sql`**: the same with `--` comments; a `--` inside a string, an `E'…'`
+  string, a quoted identifier, a `/* … */` comment or a dollar-quoted body
+  (`$$ … $$`, a function's source) is code.
+- **Any other change fails**: another kind of file, an added, deleted, renamed
+  or copied file, a mode change.
+
+**Where espree comes from**, as `eslint.mjs` finds ESLint: `createRequire`
+from the product's app `package.json` (`RT_APP_DIR`), espree itself or the one
+its ESLint installs (`<app> via eslint` in the first product), then the repository's
+root. **The system's own repository after the move has no app**: its root
+`package.json` keeps `espree` among its dev dependencies, and the line says
+`from the repository root`. `rational-trains/ci/test/comment-only.test.mjs`
+holds both: the app's espree in this checkout, and a throwaway repository laid
+out as the post-move one (no app, espree at the root) through the command
+itself, with each verdict, and the stop when espree is nowhere.
+
+## How a run goes
+
+1. **`rational-trains/ci/run-tests.sh`** starts `node rational-trains/ci/static/run.mjs --report <report>` in
+   the background, beside Vitest, lint, the type check and the node lanes, and
+   waits for it after Vitest. The stage has 330 seconds in all (`timeout`),
+   above the largest limit a tool may set, so a stage that hangs cannot hold
+   the run. The build empties `<report>/static/` once, before it.
+   Once the tests have ended, it starts **the pass after the tests**,
+   `run.mjs --report <report> --after-tests`, with the same 330 seconds: only
+   the tools whose adapter exports `AFTER_TESTS` ([below](#a-tool-that-waits-for-the-tests-741))
+   run there, and none of them in the first pass. Each pass replaces only its
+   own tools' results, so the folder ends with both.
+2. **`rational-trains/ci/static/run.mjs`** reads both baseline folders. For each tool that is
+   not `off` it loads the tool's adapter, `rational-trains/ci/static/<tool>.mjs`, or the
+   product's own declaration of it, as the merge base has it (`RT_STATIC_ADAPTERS`,
+   [the registry](product-seams.md#the-registry-a-products-adapters-beside-the-systems-461)), **in a
+   process of its own**, all tools beside each other, each with 120 seconds
+   or the limit its adapter sets ([below](#a-tools-own-time-limit-1418)).
+   It writes one result per tool, `<report>/static/<tool>.json`: the tool, its
+   mode, its status (`ok`, `did not run` with the reason, `off`), its version,
+   its seconds, the count per rule and the places. An `off` tool's adapter is
+   never loaded.
+3. **`rational-trains/ci/static/ratchet.mjs`** compares the results with the baselines and
+   gives the verdict. `rational-trains/ci/run-tests.sh` prints it into the build's log.
+4. **`rational-trains/ci/report.mjs`** takes the same reading for the run's verdict: a
+   `FAILED` here fails the run, like a lint error. The report page has a
+   **Static analysis** section (per tool its status, seconds, total and the
+   change against its baseline; what failed, with the places; what can be
+   lowered, with the command; every rule's count, folded), `summary.json` has
+   one short entry per tool, and `static-verdict.json` has every rule's count.
+5. **`rational-trains/quality/write-test-run.mjs`** writes the rows into
+   the journal's `static_findings`
+   ([Quality metrics](quality-metrics.md#static-analysis-live-since-670)). A
+   failed write is one warning line and never changes the verdict.
+
+The stage's own exit status decides nothing. Only the results do, and a tool
+with no result did not run.
+
+## A baseline file
+
+```json
+{
+  "tool": "jscpd",
+  "mode": "enforce",
+  "note": "anything worth saying about this tool's baseline",
+  "rules": {
+    "duplicated-lines": 1840
+  },
+  "reportOnly": {
+    "clones": "the ratchet holds the duplicated lines; the number of clones is reported for the scorecard"
+  }
+}
+```
+
+- **`mode`:** `off`, `report` or `enforce`.
+- **`rules`:** the count allowed today, per rule. A rule that is not there is
+  allowed 0.
+- **`reportOnly`:** rules that are counted and shown and **never held**, each
+  with its reason. It is how jscpd holds duplicated lines and only reports the
+  number of clones, and how OSV holds critical and high and only reports
+  medium and low. A rule cannot be under both.
+- **`note`:** free text, optional.
+- No other key is allowed, `tool` must be the file's own name, and a count is a
+  whole number, 0 or more.
+
+**A baseline file that cannot be read fails the run**, saying what is wrong
+with it. It is the gate's own setting. If a stray comma read as "this tool is
+off", a typo would open the gate.
+
+**So does a baseline folder that cannot be read** (#1588). A folder lists the
+tools, so one that is not there listed none, and none of its tools was run or
+judged: `RT_STATIC_BASELINES=.rational/baselines`, one letter off, skipped all
+seven product checks and the run passed. Now each such folder is one row of
+its own, named by the folder (`baseline unreadable, which fails the run`), and
+the verdict is FAILED. An empty folder is still a folder with no tool.
+
+**`RT_STATIC_BASELINES=none` is no folder at all** (#1811), the way every other
+product fact reads `none`: the product has no baselines. Only the system's
+folder is read, so no product tool is listed, run or held, and nothing of the
+product's is lowered or refused at a release. The log, the check before the
+upload and the report say `no baselines (RT_STATIC_BASELINES=none)`. Such a
+product's runs write no `static/` folder, so a release that has no folder left
+to lower (none of the product's, and a copy's system folder kept) fetches
+nothing from the run: it still needs the run of exactly its commit, and says
+`nothing to lower: no baselines (RT_STATIC_BASELINES=none)` (#564). A product
+that keeps baselines and whose run has no `static/` still stops the release.
+Unset is
+not `none`: it is the old folder, as before; one that holds no baseline reads
+as no folder and says so (#878). A branch that switches a
+product's folder to `none` drops its enforced baselines, and the raise check
+holds each one like a deleted file (below). `RT_HOT_FILES=none` likewise
+marks no hot file.
+
+## The verdict
+
+| the tool is | what the run does |
+|---|---|
+| `off` | nothing. The tool is not run, and a result lying there is not read |
+| in `report` | it runs. Its counts and their change against the baseline are shown. It fails nothing |
+| in `enforce`, every held rule at or below its baseline | passes. A rule below its baseline: "the baseline can be lowered", with the command. **In a release run into `main`** (#1381), a rule below its baseline **fails the run**, naming the rule, both numbers and the command |
+| in `enforce`, a held rule above its baseline | **the run FAILS**, naming the rule, the two numbers and the places |
+| in `enforce`, a held rule above its baseline, every finding of it **drift** (#1781: the adapter marked it outside what the branch changed; only [osv](static-analysis/osv.md#drift-on-a-car-strict-on-a-release-1781) marks any) | **reported, not failed** in a car's run (`change: 'drift'`), and pushed to the phone once per advisory. **In a release run into `main`** it is an increase and **fails the run** |
+| did not run (it threw, crashed, ran out of time, has no adapter, or the stage left no result) | said in red, with the reason. **Fails nothing** in a car's run. **In a release run into `main`** (#1700), a tool in `enforce` that did not run **fails the run**, its reason followed by "a release into main does not open without every enforced tool's result" |
+| not installed on this machine (#745: a command of its `FROM_PATH` is not on the `PATH`, or a folder of its `FROM_DIRS` is not there; [below](#a-tool-not-installed-on-the-machine-745)) | a did not run that names what is missing. **`RT_STATIC_MISSING=warn`** (the default): a warning in the log, the wrapper's lines and the report, failing nothing. **`fail`**: the run FAILS. **In a release run into `main`** a tool in `enforce` fails it under either value, as any tool that did not run |
+| not applicable (#1694: the product does not install it; #1753: the repository lacks a file it cannot run without) | said, with the reason. **Fails nothing**, a release's included: it is a result |
+| unreadable (its baseline file is broken), or in `enforce` for a report-only tool (#1756: its adapter's `REPORT_ONLY`; the stage does not run it) | **the run FAILS**, naming the file and what is wrong |
+| a product's SARIF analyser (#463, [the SARIF profile](product-seams.md#the-sarif-profile-a-products-analyser-without-javascript-463)) whose invocation failed (`executionSuccessful: false`), or that is unavailable (no SARIF, a command that cannot start, a time-out) | its own state, never a did not run nor zero findings. **Failed: the run FAILS** in `enforce`, a car's run as a release's; in `report` it is shown, failing nothing. **Unavailable: the run FAILS** in either mode |
+| a product's declaration that takes a name no product's tool may (`rt-*`, a gate's or a system check's), an `RT_GATES` name with neither an adapter nor a baseline, or a merge-base copy of the product's adapters that is not its record's (#461) | **the run FAILS** under any `RT_GATES`, naming the file or the name; the system's own tool runs as ever |
+
+## Reading a failure
+
+The build's log, the report page and the last lines of `rational-trains/ci/cloud-test.sh` all
+say the same thing:
+
+```
+== static analysis: FAILED: 1 rule above the baseline, 5 ran
+!! eslint · sonarjs/cognitive-complexity: 41 findings, the baseline allows 40 (+1)
+      in the files this branch changed: <app>/src/pages/property/PropertyForm.js:212
+```
+
+- **The rule and the two numbers** are exact.
+- **The places are the nearest answer to "which one is new".** A baseline holds
+  a count per rule, not a list of places (a list would change with every edited
+  line, and every car would conflict in it). So the ratchet names the rule's
+  places **in the files the branch changed** against its merge base, which
+  `rational-trains/ci/cloud-test.sh` works out and uploads beside the tree
+  (`rational-trains/ci/static-context.json`, never committed). When none of the rule's places
+  is in a changed file, it says so and lists them: some rules reach across
+  files, such as an export that became unused because its only importer was
+  deleted. Every place of every rule is in the run's `static/<tool>.json`.
+- **What to do:** fix the new finding. That is the whole point of the stage.
+  Do not raise the baseline to make room for it.
+- **When the finding is not a defect** (the tool is wrong about this line),
+  suppress it where the tool's page says to, **with the reason next to it**.
+  A suppression without a reason is the thing rule 7 exists to catch.
+- **When the increase was decided** (a tool's version or rules were moved, and
+  the new count is the old code seen with new eyes), the PR says so in as many
+  words, asks the CEO, and writes the count with `--raise --approved <link>`
+  once the CEO has approved it
+  ([below](#a-raise-needs-the-ceos-approval-1704)).
+
+A tool that **did not run** fails nothing in a car's run, and is still worth a
+look: for as long as it does not run, nothing holds its rules. The red line
+says why. A release into `main` does not open without it
+([below](#a-release-needs-every-enforced-tools-result-1700)).
+
+## Lowering a baseline
+
+A car that removes findings commits the lower baseline in the same PR. The
+report gives the command, with the run it came from:
+
+```bash
+node rational-trains/ci/static/ratchet.mjs --update eslint --run <the cloud run's folder>
+```
+
+- **`--run <folder>`** copies that run's results from the reports bucket
+  (`gcloud storage`), so the baseline is lowered to exactly the numbers the
+  cloud counted. `--report <dir>` reads results from a folder instead, for a
+  tool run locally (below).
+- **`--update` only lowers.** It rewrites the tool's own file: a count that
+  went down is written, a rule that reached 0 leaves the file, and the mode,
+  the note and the `reportOnly` reasons stay as they are. A count **above** its
+  baseline is refused and named, and the command exits 1.
+- **`--raise --approved <link>`** writes a higher count too. It is for a
+  tool's first baseline and for an increase the CEO approved, and the PR that
+  uses it says why. Without `--approved`, or with a link that is not a
+  comment's, it exits 1 and writes nothing (below).
+- With no tool named, every tool that ran is updated.
+- A count in the file can also be changed by hand. The next run checks it, and
+  a count raised by hand is held like one raised with `--raise`.
+- **Lowering never needs an approval**, `--update`'s or the release's own
+  (`train-release.mjs`): a count that went down, or did not move, is never
+  judged.
+
+### A raise needs the CEO's approval (#1704)
+
+`--raise` was a flag anyone could pass. In #1540 it raised three counts at
+once on the claim that a reformat changed no code (jscpd 694 → 855,
+`sonarjs/no-identical-functions` 6 → 12, `max-lines` 6 → 8), and the claim
+was measured only afterwards (AAR #1697 §3.6). The CEO's decision (§5 A5): a
+raise only with the CEO's approval, recorded in the commit, checked by the
+ratchet.
+
+1. **The approval is a link** to the CEO's approving comment on an issue, a PR
+   or a Discussion of this repository
+   (`https://github.com/<owner>/<repo>/issues/<n>#issuecomment-<id>`, or
+   `#discussion_r<id>`, `#pullrequestreview-<id>`, `#discussioncomment-<id>`).
+2. **The command asks for it:**
+   `node rational-trains/ci/static/ratchet.mjs --update <tool> --raise --approved <link> --run <folder>`
+   writes the baseline and prints the trailer the commit must carry:
+
+   ```text
+   Ratchet-Raise-Approved: <link>
+   ```
+
+   It goes in the message's last paragraph, beside `Co-Authored-By:`, where
+   git reads trailers (`git log --format='%(trailers)'` shows it).
+
+3. **The context carries the raises.** `rational-trains/ci/cloud-test.sh`
+   works out, with git, beside the changed files: for every baseline file the
+   branch changed (in either folder, `.rational/baseline/` or
+   `rational-trains/ci/static/system-baseline/`), each rule whose count is
+   above its count at the merge base (`git show <merge base>:<file>`; a tool
+   whose file moved between folders is compared where it was), and whether a
+   commit of `<merge base>..HEAD` carrying the trailer, with a link of that
+   shape, **raised that rule itself**, to at least its count now. An approval
+   is its own commit's raise: it does not cover another rule a later commit
+   raised, nor a raise above the count it wrote, nor (when it unheld a rule)
+   a count the rule is held at again later, and a trailer on a commit that
+   only lowers approves nothing. An uncommitted raise has no commit, so
+   no approval.
+   **An approval counts only from a count already approved** (#1803): the
+   commits are read oldest first, and a trailered commit whose parent held
+   the rule above the merge base's count, or above what an earlier approval
+   wrote, approves nothing. So an untrailered raise (`1 → 2`) with a trailered
+   one on top (`2 → 3`) fails as `1 → 3`, while two approved raises in a row
+   hold, and a count lowered back to an approved one holds again.
+4. **The ratchet holds it, in every cloud run** (a car's, the queue's merge
+   run, a release's): a raise with no approval fails the run, naming the
+   file, the rule, both counts and the trailer to add. The tool's row reads as
+   a baseline the gate does not accept, the same red as one it cannot read.
+5. **A rule no longer held is a raise too:** a held rule moved under
+   `reportOnly` (`lines 10 → not held`), and a tool's mode moved out of
+   `enforce` (one row, `the mode, enforce → report`, which covers a tool with
+   no named rule, such as gitleaks). The check compares what each baseline
+   *allows*, a count or nothing held at all.
+   **So is a deleted baseline file** (#1803): a tool's file the merge base had
+   in an enforced mode, which no folder of the run has now, unholds every rule
+   it held (`complexity 1 → not held (deleted)`, or `every rule (the file
+   deleted)` for a file that names none). Its tool is listed nowhere, so the
+   row is the raise's own, and it needs the trailer on the commit that deleted
+   it, like a move to `off`. A file moved to another folder the run reads is
+   not deleted: it is compared where it was.
+   **A moved product folder is read where the merge base had it** (#1803): the
+   folders a tool's old file is looked for in are the run's own and the one
+   the merge base's `rational-trains.product.conf` names in
+   `RT_STATIC_BASELINES` (none named: the old place,
+   `rational-trains/ci/static/baseline/`; `none` names no folder, #1811). A file moved with the folder is
+   compared with its old copy, so a raise made in the same change is held,
+   never read as a new tool's first counts.
+6. **What is never judged:** a lowered or unchanged count; what tightens (a
+   rule the merge base held under `reportOnly`, or a tool not in `enforce`
+   there, that is now held; a new tool's file, which holds what nothing held);
+   and a run whose context could not be worked out (no merge base), which says
+   so and fails nothing, as for the changed files.
+
+`--raise` still asks for the link for a tool's first baseline, so one written
+with the command carries it. The check is the link's shape, not its author:
+who wrote the comment is the reviewer's to read, in the diff and the trailer.
+
+**#1540's three raises are paid back** (train B, #1740): jscpd's
+`duplicated-lines` 844 → 605 (#1710–#1713, #1721) and then no longer held,
+`duplicated-tokens` held at 3,673 instead (#1715); `sonarjs/no-identical-functions`
+12 → 0 (#1720); `max-lines` 8 → 0 (#1716–#1719), an error for the tests too
+since #1719. The raises that train needed, #1711 (`duplicated-tokens` named
+under `reportOnly`, product), #1714 (the same in `rt-jscpd`'s system baseline)
+and #1715 (tokens into `rules`, lines under `reportOnly`), each carry
+`Ratchet-Raise-Approved:` and the link to a comment of the first product's Discussion 1697,
+the CEO's decisions of 2026-10-25 (plan B, B1). The same train took knip's
+`unused-exports` 93 → 0 (#1721, #1722) and OSV's `high` 4 → 0 (#1723, #1724).
+
+## A release leaves no slack (#1381)
+
+The ratchet compares a run with its baseline, never with the last
+measurement. So between two lowerings, the slack between the baseline and the
+real count was free to spend, and the ratchet stayed green while it went: after
+Ambulance #3 the jscpd baseline was 1,080 duplicated lines; One Dialog (#1250)
+brought the count to 1,004 and nobody lowered it; Shared Ground (#1251) went
+back up to 1,027 and passed; only then did #1243 lower it to 1,027. Those 23
+lines are what the ratchet exists to stop (the owner, 2026-10-21: "the ratchet must
+work steadily on every train").
+
+**The invariant: a release into `main`, a train's `0.5.x.0` or a cart's
+`0.5.x.y`, leaves no lowerable rule.** Every baseline equals the count at the
+released tree, so the next train starts with zero slack. Two pieces hold it:
+
+1. **The release lowers.** `train-release.mjs` finds the cloud run of
+   **exactly the commit it releases** in the reports bucket (`findRun`: the
+   run folder's name carries the commit; a `-dirty` run is not that commit's,
+   and a run of any branch at that commit is), copies its `static/` results
+   and lowers every **enforced** baseline to them (`lowerBaselines`, the same
+   rewrite as `--update`, lowering only). The rewritten files go into the
+   release commit, beside `VERSION` and the changelog, and the release PR's
+   body lists each rule, `tool · rule: before → after`, or "Nothing to
+   lower." `--dry-run` prints the same and writes nothing.
+   - **No run of that commit refuses the release**, dry run included. An older
+     run's counts are never taken. Run `rational-trains/ci/cloud-test.sh`
+     from the branch's worktree, clean, at its head: the close-out's run is
+     the expected one. It refuses too while `origin/main` is not merged into
+     the branch, since the queue tests the release merged with `main` and a
+     hotfix the branch lacks would move the counts after the lowering.
+   - **A tool that did not run** in that run is a `!!` line, and its baseline
+     is left as it is. Not lowering is safe; lowering from a missing result
+     is not.
+   - **It never raises.** A count above its baseline is a `!!` line and stays
+     where it is; the release PR's cloud run fails on it, as any run would.
+   - A tool in `report` is not lowered: it holds nothing.
+   - **A product holding the system as a copy lowers its own baselines
+     alone** (#93): with `rational-trains.copy` at its root and the system a
+     folder of it, `system-baseline/` is the copy's, a file `copy-integrity`
+     holds to its record, and only the system's own repository's release
+     lowers it. Since #404 no folder inside the copy is one of the stage's
+     there at all ([above](#a-product-never-measures-the-systems-copy-404)):
+     not `system-baseline/`, and not the fallback `ci/static/baseline/` an
+     unset `RT_STATIC_BASELINES` once read (#98). A folder inside the copy
+     named by hand (`ratchet.mjs --baseline`) is still kept: the release
+     lowers nothing there, says so in a `==` line, and counts no slack there
+     (#102). A product's own folder outside the copy is lowered as before.
+2. **The gate holds it.** The release queue runs the cloud tests of a PR into
+   `main` as a **release run** (`cloud-test.sh --release`, which marks the
+   uploaded `static-context.json`; a mark that cannot be written stops the
+   run). There a rule below its baseline **fails** the run:
+
+   ```
+   == static analysis: FAILED: 1 rule below the baseline at a release, 8 ran
+   !! jscpd · duplicated-lines: 1004 findings, and the baseline still allows 1080: a release into main leaves no slack
+         lower it: node rational-trains/ci/static/ratchet.mjs --update jscpd --run <this run> (train-release.mjs does it at the release)
+   ```
+
+   So a release that skipped step 1, or a baseline edited by hand, cannot
+   land with slack. An enforced tool that did not run fails it too (#1700,
+   below). **Car runs into a train branch are unchanged**: a car may pay
+   debt down without lowering anything itself, and the release collects it.
+
+   **The mark reaches only the run's own report** (#1392). The context lands
+   at the build tree's root, and the CI lane's own tests run in that same
+   tree: when `report.mjs` and the ratchet read it from the root by default,
+   a release run's mark reached every fixture that called `summarise` without
+   saying what it wanted, and a fixture that expects a pass with slack failed,
+   so every release into `main` would have failed its own CI lane. Now the
+   context is read **only from the file `STATIC_CONTEXT` names**
+   (`ratchet.mjs`'s `runContext`), and `run-tests.sh` sets that variable on
+   the ratchet's and the report's own command lines, never exported. A caller
+   that names nothing, a fixture or a spawned `report.mjs`, gets no changed
+   files and no release, wherever it runs. The same holds for the changed
+   files, which reached the fixtures' place labels the same way on every
+   cloud run. `release-mark-1392.test.mjs` plants a marked context at the root
+   and holds both sides.
+
+**Raising stays manual and loud:** `--update <tool> --raise --approved <link>
+--run <folder>`, by hand, with the reason in the baseline's `note` (knip's
+64 → 97, #1230) and the CEO's approval in the commit
+([#1704](#a-raise-needs-the-ceos-approval-1704)). Neither the release nor the
+gate ever raises.
+
+A count that moves on its own between the close-out's run and the queue's
+(OSV's database learning that an advisory was withdrawn) fails the release
+run with the command; lower it on the branch with that run's folder and queue
+the release again.
+
+## A release needs every enforced tool's result (#1700)
+
+A tool that did not run fails nothing in a car's run, on purpose (rule 4): a
+crashed tool must not stop every car. But nothing held its rules either, and
+that reached `main`: Semgrep timed out in run after run from 2026-10-20 to
+10-22, merge-gate runs among them, and two train heads (`train/0.5.25`, PR #1387, and
+`train/0.5.26`) were released with no Semgrep result at all (the W43 After
+Action Review, #1697 §3.3). #1418 fixed the timeouts; the rule that let them
+through is this section's.
+
+- **In a release run** (the queue's `--release` run of a PR into `main`), a
+  tool in `enforce` that did not run **fails the run**. Its line names the tool
+  and why, then the rule:
+
+  ```
+  == static analysis: FAILED: 1 did not run (1 enforced, which fails a release), 8 ran
+  !! semgrep did not run (250.0 s): timed out after 250 s, and a release into main does not open without every enforced tool's result
+  ```
+
+  The wrapper's lines say `STATIC semgrep did not run (which fails the run)`,
+  the report page's tile `1 enforced did not run at a release`.
+- **Everything else is as before.** A car's run, and a car's merge into a
+  train branch, still pass a tool that did not run: the release run scans the
+  whole tree at the train's head, so it covers every car's code. A tool in
+  `report` or `off` holds nothing, a release's included. A tool that is **not
+  applicable** (#1694: the product does not install it; #1753: a file it
+  cannot run without is not there) is a result, never a refusal.
+- **The queue tries once more.** A tool that did not run is often a flake (a
+  database out of reach, a slow machine), and a release is the one run that
+  now stops on it. So when a release run fails, the queue reads that run's
+  summary from the wrapper's cache (`~/.cache/rt-cloud-test/<branch>.json`,
+  which `cloud-test.sh` writes; only a summary of this run counts, never one
+  an earlier run left), and when its **only** failure is an enforced tool that
+  did not run (`onlyStaticFailed` in `summary.json`, and every failed tool
+  `did not run`), it says so and runs the cloud tests once more. A second such
+  failure stops the release, naming each tool and why. Any other failure
+  stops it at once, as before, and a merge into a train branch is never
+  retried (`runCloudTests` in `release-queue.mjs`).
+
+## A tool not installed on the machine (#745)
+
+Without the runner image a run takes the host's tools (#690, decision 1 of
+2026-11-08), and a tool whose baseline turns it on and whose command is not
+there was silent: its `exec` threw, it read "did not run", and a car's run
+failed nothing. A local install could run for weeks with a tool its baseline
+turned on and never measured.
+
+- **The stage looks before it starts a tool.** Once `notApplicable()` has
+  passed it, `notInstalled()` reads its `FROM_PATH` and `FROM_DIRS`; what is
+  missing makes it **did not run** with the reason
+  `not installed on this machine: <what is missing>`, its result carrying
+  `notInstalled`. Its row in the journal stays `did not run`.
+- **`RT_STATIC_MISSING`** (`warn` by default; a project or system level, so it
+  travels into the build) decides what that does to a tool in `report` or
+  `enforce`. `warn`: the log, the wrapper's lines and the report say it as a
+  warning, naming the tool and what is missing
+  (`STATIC semgrep not installed on this machine: semgrep (a warning; RT_STATIC_MISSING=fail fails the run)`),
+  and the report's tile counts it. `fail`: the run FAILS, the reason ending
+  `and RT_STATIC_MISSING=fail fails the run`. A tool that is `off` is never
+  looked at, and says nothing.
+- **A release still holds** a tool its baseline enforces, under either value,
+  as any tool that did not run ([above](#a-release-needs-every-enforced-tools-result-1700)).
+  The queue does not run it again: a second run installs nothing.
+- **The check before the upload skips it**, whatever the setting
+  ([below](#the-check-before-the-upload-1779)): the run that goes up judges it.
+- **The deployment check names them before a run does** (#747): in local
+  mode its item *this machine's analysers* reads each adapter's `notInstalled()`
+  (semgrep and its rules, gitleaks, osv-scanner, crapper, mutator), ✅ when
+  nothing is missing, ⚠️ on one line naming what is missing and
+  `train/analysers.mjs`, which prints the one command per missing tool
+  that installs it on this OS at the image's pin (#1105: the commands
+  themselves were a wall of text in the check). The pins come from
+  `ci/test-runner.Dockerfile`'s `ARG` lines through `lib/image-tools.mjs`,
+  never typed twice; it installs nothing. With `docker` or `podman` and
+  `RT_LOCAL_RUNNER=host` it names `RT_LOCAL_RUNNER=image`; with `image` and an
+  engine it reads ✅ in the runner image. In cloud mode it is not this
+  deployment's (➖).
+
+## The adapter: what a tool's car writes
+
+`rational-trains/ci/static/<tool>.mjs` exports one function. **Adapters stay
+JavaScript** (#306): they are the facades the stage and the survey find by
+their `.mjs` name (`run.mjs`, `survey.mjs`), whatever the code behind them is
+written in. `ci/static/declare.mjs <tool>` reads an adapter's exports as the
+static seam's declaration (#455,
+[the module profile](product-seams.md#the-module-profile-todays-static-adapters-455)).
+
+```js
+export async function run(ctx) {
+  const { code, stdout } = await ctx.exec('pnpm', ['exec', 'eslint', 'src', '--ext', '.js,.jsx', '-f', 'json'], { cwd: 'apps/web' });
+  if (code !== 0 && code !== 1) throw new Error(`eslint exited ${code}`);
+  const findings = JSON.parse(stdout).flatMap((file) =>
+    file.messages.map((m) => ({ rule: m.ruleId, severity: m.severity === 2 ? 'error' : 'warning', file: ctx.rel(file.filePath), line: m.line }))
+  );
+  return { version: ctx.npmVersion('eslint'), findings };
+}
+```
+
+- **`ctx.root`** is the repository under test, and **`ctx.tmp`** a folder of
+  the tool's own, removed afterwards.
+- **`ctx.lcov`** is this run's LCOV files, absolute, for a tool that exports
+  `AFTER_TESTS` ([below](#a-tool-that-waits-for-the-tests-741)); empty in the
+  first pass.
+- **`ctx.reportDir`** is the run's report folder, where the stage writes its
+  results, null for a tool run outside the stage: `deps` reads there the
+  Dependabot half `run-tests.sh` read before the tests (#1420).
+- **`ctx.exec(cmd, args, { cwd, env, input })`** runs a command with no shell
+  and resolves to `{ code, signal, stdout, stderr }`. **It does not throw on a
+  non-zero exit:** most of these tools exit 1 when they find something, so the
+  adapter decides what an exit code means. It throws when the command cannot
+  be started. `cwd` is relative to the root.
+- **`ctx.npmVersion(pkg)`** is the installed version of an npm tool of
+  `<app>`; **`ctx.appBin(name)`** is the absolute path of a command it
+  installs (`node_modules/.bin`), for an adapter that runs it outside the
+  app's folder (the `rt-` tools); **`ctx.rel(file)`** makes a path relative to
+  the root.
+- **It returns** `{ version, findings, metrics }`.
+  - A finding is `{ rule, severity, file, line, count }`. Only `rule` is
+    required. `count` is 1 unless the rule counts something else: jscpd's
+    `duplicated-lines` is one finding per clone with `count` set to the clone's
+    lines. `file` is relative to the root.
+  - A finding may also carry **`drift: true`** (#1781): one the branch did not
+    cause, as osv marks a new advisory on a package it did not change, with
+    **`note`** naming it as `<package>@<version> <advisory id>`.
+  - A finding may carry a **`description`** (#751): what was found at its
+    place, in a few words the adapter composes (`+ -> -` for a surviving
+    mutant at `lib/maintainability.ts:31`), never a tool's message. The stage
+    folds its whitespace to one line, cuts it at `DESCRIPTION_MAX` (200)
+    characters ending in ` [cut]`, and keeps at most `MAX_DESCRIPTIONS` (200)
+    per tool, counting the rest as the rule's `descriptionsCut`. A result
+    holds them per rule as `descriptions: [{ place, text }]`, apart from
+    drift's `notes`. The report page shows them beside their place, under a
+    rule above its baseline and in the tool's rule table, in `report` mode as
+    in `enforce`. `static-verdict.json`, and
+    so the journal's `static_findings`, keeps counts and metrics only: no
+    description goes into a row.
+  - `reason` beside the findings (#1756) says what part of the tool's work was
+    not counted, and why.
+  - `metrics` is for a figure that is not a count, such as jscpd's duplication
+    percentage. It is shown and recorded, and never held.
+  - **No message and no source text.** A result is uploaded and kept for 30
+    days, and a secret scanner's message can hold the secret it found.
+- **An adapter that cannot read its tool's output throws.** It never returns an
+  empty list for a run it could not read: that would read as "no findings", and
+  somebody would lower the baseline to it. The stage turns a throw into "did
+  not run", with the error's message as the reason.
+  - **That reason is kept too** (the report, `summary.json`, the store), so an
+    error's message says what went wrong in the adapter's own words and does
+    not carry the tool's output along.
+- **Importing the adapter does nothing.** All its work is inside `run()`: the
+  tests import every adapter to check that it is one.
+- **A module there that exports no `run()` is a helper, never a tool**
+  (#743): `edn.mjs`, the EDN reader crapper's adapter and mutator's share, and
+  `on-path.mjs` (#745). `static.test.mjs` tells the two apart by their
+  exports: a helper declares none of an adapter's exports (`FROM_PATH`,
+  `AFTER_TESTS` and the rest below), and no baseline names it; one that
+  declares them with no `run()` is a broken adapter, and fails the test.
+
+### Whether a tool applies (#1694, #1753)
+
+A tool that cannot apply to the repository is a fact about the repository, not
+a failure of the run. Before it starts, `notApplicable()` in `run.mjs` reads
+two optional exports of its adapter, files only, never running the tool:
+
+- **`FROM_APP`**, the npm packages it takes from the app's `node_modules`
+  (#1694). One the app's `package.json` neither declares nor installs makes
+  it **not applicable**: `the app (<app>) does not install knip`.
+- **`FROM_ROOT`**, the files it cannot run without, relative to the root
+  (#1753). A list inside the list is met by any one of its files. One the
+  repository lacks makes it **not applicable**:
+  `the repository has no pnpm-lock.yaml or package-lock.json`.
+
+| tool | `FROM_APP` | `FROM_ROOT` |
+|---|---|---|
+| eslint | `eslint`, `eslint-plugin-sonarjs` | |
+| jscpd | `jscpd` | the app's `.jscpd.json` |
+| knip | `knip` | the app's `knip.config.mjs` |
+| depcruise | `dependency-cruiser`, `typescript` | the app's `.dependency-cruiser.cjs` |
+| semgrep | | `.semgrep.yml` |
+| osv | | one of the declared product adapter's lockfiles; with none declared, the JS adapter's: `pnpm-lock.yaml`, `package-lock.json`, `npm-shrinkwrap.json` or `yarn.lock` (#1935) |
+| gitleaks | | `.gitleaks.toml` |
+| rt-jscpd, rt-max-lines | `jscpd`, `eslint`, after `SYSTEM_ONLY` | |
+| rt-tsc | none: `SYSTEM_ONLY` | |
+
+- **`SYSTEM_ONLY`** (#285), `true` for a tool over the system's own code that
+  runs only in the system's own repository: wherever the system is not the
+  root (`SYSTEM_DIR` is not `.`, a recorded copy or a zip install alike) it is
+  **not applicable**, `the system's own code is measured in its own repository`,
+  before `FROM_APP` is read. All three `rt-` tools since #404 (rt-tsc alone
+  before it). rt-tsc has no `FROM_APP`, so a missing compiler in this
+  repository reads **did not run**. In a recorded copy the three are not even
+  listed: `system-baseline/` is not one of the stage's folders there
+  ([below](#a-product-never-measures-the-systems-copy-404)).
+- **`FROM_PATH`** (#1757), the commands an adapter runs from the `PATH`
+  (`osv-scanner`, `gitleaks`, `semgrep`, `crapper`, `mutator`), and
+  **`FROM_DIRS`** (#745), a function of the environment returning the folders
+  on the machine it cannot run without (semgrep's rules,
+  `RT_SEMGREP_RULES` or `/opt/semgrep-rules`). The stage reads both after
+  `notApplicable()`, through `notInstalled()` in `run.mjs` and the one `onPath`
+  of `on-path.mjs`, which [the survey](#the-first-pass-survey-1757) reads
+  too: [a tool not installed on the machine](#a-tool-not-installed-on-the-machine-745).
+- **A file the branch removed is not a repository without it.** The run's
+  context (`rational-trains/ci/static-context.json`) carries `removed`, the
+  files deleted against the merge base, a rename's old name included; a
+  `FROM_ROOT` file among them makes the tool **did not run**
+  (`this branch removed .gitleaks.toml, which gitleaks cannot run without`),
+  which a release fails on (#1700). So no branch switches a gate off by
+  deleting its config. With no context (a local run by hand), an absent file
+  reads not applicable.
+- **Only what the tool has nothing to run without.** A file whose absence the
+  tool should report stays out: osv's `osv-scanner.toml` is not in it, so an
+  npm product with a lockfile and no suppressions file reads **did not run**,
+  naming the file, rather than going quiet. A tool wrongly read as not
+  applicable is a gate that silently stops gating.
+- **osv reads either manager's lockfile** (#1753): `managerOf()` in
+  `rational-trains/ci/runner-tag.mjs` names it, and a root with both stops the
+  tool, as it stops the runner's image.
+- **The first product's tree reads every tool as applying**, and the blank product
+  (`rational-trains/ci/test/fixtures/blank-product/`, #1926) every tool as not
+  applicable, its release passing: `collectors-apply-1753.test.mjs`.
+- The status is written as the tool's row with its reason, `count` NULL; the
+  ratchet reads it as no figure, never 0 and never a failure, a release's
+  included, and the scorecard's tools that did not run do not count it.
+- It has 120 seconds. At the limit its whole process group is killed, so
+  nothing it started is left running beside Vitest. Once it has returned, its
+  process ends, whatever it left open. The 120 seconds are the setting
+  `RT_STATIC_LIMIT_MS` (#1442), whose default is in
+  `rational-trains/settings.defaults.conf`, at most `MAX_LIMIT_MS`.
+
+### What an adapter says of itself (#1756)
+
+Three more optional exports, each a reason, read by `declaredBy()` in `run.mjs`:
+
+- **`REPORT_ONLY`**: the tool is telemetry, never a gate. Under a baseline in
+  `enforce` the stage does not run it, and the ratchet fails that baseline
+  ([The verdict](#the-verdict)). Today: [deps](static-analysis/deps.md).
+- **`NOT_LOCAL`**: [the check before the upload](#the-check-before-the-upload-1779)
+  skips it and names this reason. Today: deps (the network, and nothing held).
+- **`AFTER_TESTS`**: the tool reads the run's coverage, so it runs in the pass
+  after the tests, never beside them
+  ([A tool that waits for the tests](#a-tool-that-waits-for-the-tests-741)).
+  [crapper](static-analysis/crapper.md) is the first (#743),
+  [mutator](static-analysis/mutator.md) the second (#744).
+
+And `run()` may return a `reason` beside its findings: the part of its work it
+did not count, and why. The tool stays `ok`; the log line, the report and the
+tool's journal row carry the reason (deps: a half with no token or no
+registry).
+
+`run()` may instead return **`{ notApplicable: <reason> }`** (#744): what the
+tool measures is not on this run, which only running it could tell (mutator:
+no source file changed since the base). The tool reads **not applicable**
+with that reason, as a tool `notApplicable()` turned away does, never `ok`
+with no findings.
+
+### A tool that waits for the tests (#741)
+
+A tool that reads the run's coverage (crapper, mutator) cannot run beside
+Vitest: the coverage does not exist yet. Its adapter exports
+**`AFTER_TESTS`**, its reason, read by `declaredBy()` like `REPORT_ONLY`:
+
+- **The first pass leaves it out**, and writes no result for it. **The pass
+  after the tests** (`--after-tests`) runs it, and only such tools, with a
+  budget no larger than the first pass's. Its result goes into the same
+  `<report>/static/`, which the ratchet and `report.mjs` read as any tool's;
+  a pass that never ran leaves no result, which reads **did not run**.
+- **`ctx.lcov`** is the absolute paths of this run's LCOV files (the coverage
+  is written in the source folder, while `ctx.root` is the workspace the tools
+  run in): the app's `coverage/lcov.info` and one
+  `coverage/system-<lane>.lcov` per system lane, an empty one left out. With
+  none, the tool reads **not applicable: no coverage on this run**, as on
+  every run that is not a coverage build. In the first pass `ctx.lcov` is
+  empty.
+- **A coverage build writes the LCOV** (`VITEST_COVERAGE=1`): Vitest's
+  `lcovonly` reporter beside json-summary, json and html (`lcovonly`, not
+  `lcov`, which would add a second HTML tree to the uploaded report), and the
+  system lanes from every process's raw V8 coverage (`NODE_V8_COVERAGE`,
+  made one LCOV per lane by `ci/v8-lcov.mjs`, whatever order the processes
+  ended in: [crapper's page](static-analysis/crapper.md#the-lanes-lcov-is-built-from-the-raw-coverage-981)), each
+  file moved into `coverage/` once Vitest, which empties that folder as it
+  starts, has ended. A run without coverage writes none and costs nothing
+  more.
+- **The survey keeps the same order** ([below](#the-first-pass-survey-1757)):
+  the first pass, the coverage, then the `AFTER_TESTS` collectors over that
+  LCOV, on this machine and in the cloud alike.
+- **The system's own nightly** runs the same build at the system's root:
+  `ci/coverage-daily.sh` names the scripts where the system lives
+  (`rational-trains/ci/` in a product, `ci/` at the root), and
+  `ci/coverage-daily.sh schedule-coverage` creates or updates the coverage
+  job alone, never the train branch's.
+
+`static-after-tests.test.mjs` holds it on a fixture adapter
+(`fixtures/static/after-tests/`): left out of the first pass, run after with
+`ctx.lcov`, not applicable with none, and a first-pass finding above an
+enforced baseline that still fails the run after both passes.
+
+### A tool's own time limit (#1418)
+
+An adapter may export `LIMIT_MS`, its own limit in milliseconds, when 120
+seconds are not enough for it. `run.mjs` reads it before it starts the tool.
+
+- **Per tool, never one raised for all.** A tool that genuinely hangs keeps its
+  120 seconds; a global limit would hand the same slack to it.
+- **Argued next to the number, from the tool's measured times**: at least 1.5
+  times the worst observed (the repository's rule for a budget). Semgrep's
+  250 seconds are the only one today ([Semgrep, Time](static-analysis/semgrep.md#time)).
+- **At most `MAX_LIMIT_MS`, 300 seconds.** The stage's own `timeout` in
+  `run-tests.sh` (330 s) is above it, so a tool at its limit is killed by its
+  own timer and its "did not run" is written before the stage is stopped.
+  `static.test.mjs` holds both.
+- **One the stage cannot use** (not a whole number, 0 or less, above the most)
+  makes the tool **did not run**, with the reason. It is never quietly
+  replaced by another number.
+- **What it costs a run:** nothing while the tool ends before Vitest, which the
+  run waits for anyway. A longer limit is time only for a tool that hangs.
+
+## What a tool's car touches
+
+Only files that carry its tool's name:
+
+- `rational-trains/ci/static/<tool>.mjs`, the adapter, replacing the stub;
+- `.rational/baseline/<tool>.json` (or `rational-trains/ci/static/system-baseline/`
+  for a tool over the system's own code), the mode and the first baseline;
+- the tool's own config file (`<app>/knip.config.mjs`, `.semgrep.yml`, and so on);
+- `docs/designs/static-analysis/<tool>.md`, its page.
+
+And nothing else: not `package.json`, not the lockfile, not the runner image,
+not `rational-trains/ci/run-tests.sh`, not this page. The order that works:
+
+1. Write the adapter and the config. Set the mode to `report`.
+2. Run it: locally for an npm tool (below), or in the cloud for any tool
+   (`rational-trains/ci/cloud-test.sh`). Read what it found.
+3. Write the first baseline from that run:
+   `node rational-trains/ci/static/ratchet.mjs --update <tool> --raise --approved <link> --run <folder>` (or
+   `--report <dir>`), and commit it with the trailer it prints (#1704).
+4. Set the mode to `enforce`. The next run holds it.
+
+**A tool that is missing or broken in the image is a block for its car**, not
+something to repair in its PR: the image is one file every lane shares.
+
+## Running it locally
+
+```bash
+node rational-trains/ci/static/run.mjs knip                  # the named tools; with none, every tool that is not off
+node rational-trains/ci/static/ratchet.mjs                   # the verdict of what that left in report/
+node rational-trains/ci/static/ratchet.mjs --update knip     # lower knip's baseline from it
+```
+
+- The results go to `report/static/` in the worktree, which git ignores.
+  `--report <dir>` puts them elsewhere.
+- A tool that is `off` is not run, named or not: set its mode to `report`
+  first.
+- **The results folder is one run's.** A run of some tools by name removes
+  what an earlier run left for the others, so the verdict then reads them as
+  "did not run", never as the counts of an earlier tree.
+- The npm tools run anywhere `pnpm install` has run. **Semgrep, OSV-Scanner
+  and gitleaks are only in the runner image**, so their numbers come from a
+  cloud run (gitleaks also runs locally with its binary on the `PATH`).
+- A baseline is compared with the cloud's count, so **the cloud run's numbers
+  are the ones that go into a baseline** whenever the two differ.
+- Every cloud run does this by itself first: [the check before the
+  upload](#the-check-before-the-upload-1779).
+
+## The check before the upload (#1779)
+
+Of the cloud runs that went red from 2026-10-20 on, half were the static stage,
+each a 4–5 minute run and another after the fix, while most of its tools
+answer in seconds here. So `rational-trains/ci/cloud-test.sh` runs the stage
+on this machine first, after the static context is written and before
+anything goes up:
+
+```bash
+node rational-trains/ci/static/local.mjs [--context <static context>] [--out <file>]
+```
+
+- **The same stage:** `run.mjs`'s `runStage`, every adapter, both baseline
+  folders, and `ratchet.mjs`'s `verdict` with the branch's changed files, so a
+  failure names the rule, both numbers and its places in the files the branch
+  changed, as the cloud's does. `rational-trains/ci/test/local-static.test.mjs`
+  runs both over one stand-in tree and holds that they agree.
+- **A rule above its baseline stops the run** (exit 1) before the upload.
+  `--no-local-static` sends it up anyway. A check stopped by a signal
+  (Ctrl-C) stops the run; one that does not finish otherwise (a crash, a
+  usage error) is one warning line, and the run goes up.
+- **It writes nothing that lasts:** its results go to a scratch folder it
+  removes, no baseline is rewritten, and nothing is written to the journal
+  (the cloud run is the record). It prints no lowering: that command names a
+  cloud run's results.
+- **A tool that cannot run here is skipped and named**, with the adapter's own
+  reason (Semgrep without its rules, OSV-Scanner or gitleaks without its
+  binary: `not installed on this machine`, #745; deps by its `NOT_LOCAL`,
+  #1756), and never reads as a "did not run": the cloud run judges it.
+  `RT_STATIC_MISSING=fail` fails no check here.
+- **What stays the cloud's:** the raise check (#1704: the context's raises are
+  dropped here) and a release's rules (#1381, #1700). A `--release` run skips
+  the check, since a release's baselines are the cloud's exact counts; so does
+  a `--coverage` run.
+- **It shares the machine:** at most half the cores its 1-minute load leaves
+  free run at once, never fewer than one (`runStage`'s `concurrency`). It
+  reads no setting: the load already counts the other lanes and a dev server. Measured on the 8-core machine, the six npm tools took 30 s
+  with 2 at once (ESLint alone 27 s).
+- Its seconds go into the run's cache (`localStatic`), and the car report
+  prints them beside the cloud stage's slowest tool.
+
+## The first pass: survey (#1757)
+
+A repository the system is brought to has no baselines, and the first product's first ones
+were taken by hand, one car per tool (#671–#677). `rt-survey` takes them all
+in one pass, and **gates nothing**:
+
+```bash
+node rational-trains/ci/survey.mjs           # on this machine (bin rt-survey)
+node rational-trains/ci/survey.mjs --cloud   # through cloud-test.sh --survey, on the deployment's cloud runner
+```
+
+- **Every collector, from the adapters themselves**: every module of
+  `rational-trains/ci/static/` that exports `run()`, the system's own tools
+  (`SYSTEM_ONLY`, #741: a generic tool may keep a system baseline too) left out, never a list read from baseline files
+  (#1811: under `RT_STATIC_BASELINES=none` there are none). Each runs once in
+  `report` mode, whatever its baseline says, through the stage's own
+  `runStage`, so `FROM_APP`, `FROM_ROOT`, `REPORT_ONLY` and `NOT_LOCAL` read
+  as they do in a run. Each reports `ok` with its figures, or its reason.
+  The product's own declarations (`RT_STATIC_ADAPTERS`, #461) are collectors
+  too, from the same registry the stage reads, each in place of the system's
+  tool of its name.
+- **A binary that is not installed** reads `not applicable: <binary> not
+  installed` on this machine: an adapter names the commands it runs from the
+  `PATH` in **`FROM_PATH`** (`osv-scanner`, `gitleaks`, `semgrep`, `crapper`, `mutator`). The survey
+  and the stage read one `onPath` (`on-path.mjs`, #745), the survey's passed to
+  the stage; a folder of `FROM_DIRS` not there reads as the stage says it.
+- **Coverage once, with a time limit**: the suite as the cloud run takes it
+  (`RT_TEST_COMMAND`, else `pretest` and Vitest) with v8's json-summary and
+  LCOV over
+  the same files (`coverage.mjs`'s `COVERAGE_SCOPE`, which `run-tests.sh` writes too), at
+  most `RT_SURVEY_COVERAGE_MINUTES` (20 by default, at most 25, inside the
+  cloud build's 30). Over it the suite's process group is stopped, and
+  `not measured: timed out after 20 min` is a valid answer. A suite read by
+  its exit alone (`RT_TEST_REPORT=none`) has no coverage to read, and says so.
+- **Then the collectors that wait for the tests** (`AFTER_TESTS`) run over
+  that coverage's LCOV, after the first pass and the coverage, as in a cloud
+  run; both passes' results stay in the one folder the report and the journal
+  read.
+- **Draft baselines on a branch of their own**: for every tool that ran, a
+  baseline at that day's counts in mode `report`, its `note` saying it is a
+  draft, written by the survey's own writer (never `ratchet.mjs --update`,
+  which refuses a tool with no baseline file, #1704). They go where
+  `RT_STATIC_BASELINES` says, `.rational/baseline/` under `none`, onto a new
+  branch `survey/<date>` (`-2`, `-3` for a second survey that day) committed
+  through a scratch index: the working tree, the index and the current branch
+  stay as they were, and a branch already there is never moved. A tool the
+  product has a baseline for keeps it. **A pull request that merges the
+  branch accepts them**, and the ratchet reads them as any baseline; a new
+  file in `report` is no raise (#1704), and neither is switching one to
+  `enforce` later.
+- **The report**, `survey/<date>/report.md` on that branch and printed: each
+  figure, what was not measurable and why, what each draft holds, and what to
+  switch to `enforce` first: the tools that ran, fewest findings first (one at
+  0 holds nothing back), never a report-only one.
+- **The rows** (#1757): the run is in the journal as any run, `label` survey
+  and `survey = true` on `test_runs`. A survey is a coverage build too
+  (`coverage_build`), so every view that leaves coverage builds out of its pass
+  rates leaves it out; its coverage is a deployment's starting point in the
+  coverage views. A cloud survey's build writes its rows itself; a local one
+  writes them as the session's gcloud account (`source` survey), or says why
+  not, and never fails on it. A local survey that measured no coverage writes
+  no row: a survey's row is a coverage build, and the journal's freshness
+  check would read one from `main` as the nightly's (#1087).
+- **In the cloud** (`cloud-test.sh --survey`): a coverage build with its own
+  cache file (`<branch>.survey.json`), no check before the upload, and
+  `RUN_SURVEY=1` in the build: `run.mjs` runs the survey's stage instead of
+  the baselines' and leaves the report-mode baselines it ran by in the run's
+  `survey-baseline/`, which `report.mjs` judges it by, so its static analysis
+  fails nothing; the suite runs under `timeout`, at the limit the launcher
+  resolved (`RT_SURVEY_COVERAGE_MINUTES` from its environment or local file,
+  handed in as `RUN_SURVEY_MINUTES`, #2015), the one the survey prints. The survey then reads the
+  run's `static/` and its summary back from the reports bucket.
+
+Exit 0 whatever it found; 1 only when the survey could not be taken (the cloud
+run brought no report back); 2 for a usage error.
+`rational-trains/ci/test/survey-1757.test.mjs` runs it over a fixture
+repository (`fixtures/survey-product/`: no ESLint, an npm lockfile, a small
+suite) in a scratch repository of its own, and runs `run.mjs` there under
+`RUN_SURVEY=1` as the build does. `survey.mjs` imports `run.mjs` back, so
+`run.mjs` has no top-level `await`: a cycle into a module still in one never
+settles, and node exits 13 with nothing surveyed (#2005).
+
+## Versions, and moving a pin
+
+- **npm tools:** exact versions in `<app>/package.json`, held by
+  `pnpm-lock.yaml`.
+- **Semgrep CE**, **OSV-Scanner** and **gitleaks:** `ARG` lines in
+  `rational-trains/ci/test-runner.Dockerfile`. OSV-Scanner's and gitleaks'
+  downloads are checked against their releases' SHA-256.
+- **Semgrep's rules:** the folders `javascript/`, `typescript/` (React is
+  inside both) and `generic/secrets/` of `github.com/semgrep/semgrep-rules` at
+  one commit, kept in the image as `/opt/semgrep-rules/` with the repository's
+  own layout. The image's build runs them once, so an image whose rules do not
+  load never reaches a test run.
+  - **Why not the registry's packs** (`p/javascript` and the others): they are
+    selections from these same rules, they have no version, and the image is
+    rebuilt whenever any dependency changes. An unpinned pack would bring
+    whatever is served that day, and a car that only moved a dependency would
+    fail the ratchet on a rule it never touched.
+- **The OSV database is not pinned, and cannot be:** a new advisory is a new
+  finding with no change to the code. That is what the tool is for (#676).
+
+**To move a pin:** one PR changes the pin and the tool's baseline together.
+Change the version, run the cloud tests (the image is rebuilt by itself), read
+what the new version finds, and write the new counts with
+`--update <tool> --raise --approved <link> --run <folder>`, committed with the
+trailer it prints. The PR says which counts moved and that the code did not.
+
+## What the ratchet cannot hold
+
+- **Counts, not identities.** One finding fixed and another added in the same
+  rule is the same count, and passes.
+- **A tool that does not run holds nothing in a car's run.** That is rule 4,
+  taken on purpose: a crashed tool must not stop every car. The red "did not
+  run" line, the tile on the report page and the row in `static_findings` are
+  what make it visible, and the scorecard counts such runs. The release into
+  `main` is where it stops: there an enforced tool's result is required
+  (#1700), so a car's code that no tool read in the car's own run is read at
+  the train's head before it ships.
+- **A baseline is a file a PR can edit.** A raised number is a line in the
+  diff, in a file named after the tool, and since #1704 it fails the run
+  unless the commit that raised it carries the CEO's approval, as does a rule
+  moved under `reportOnly` or a mode moved out of `enforce`. What the raise
+  check does not see is who wrote the approving comment: that is in the
+  trailer, and the reviewer reads it.
+- **A tool sees what its config shows it.** A folder left out of a tool's
+  scope is not held by it.
+
+## Tests
+
+`rational-trains/ci/test/static.test.mjs` (the runner lane, `pnpm run test:ci`), on a stand-in
+tool: an increase fails and names the rule; a decrease passes and says the
+baseline can be lowered; a rule missing from the baseline fails; a tool that
+crashed or ran out of time did not run and fails nothing; an enforced tool
+with no result fails a release run, naming the rule, and nothing else (#1700:
+not a car's run, not a tool in `report`, `off` or not applicable); a tool in `report`
+never fails; `--update` rewrites the tool's file and lowers only, and
+`--raise` refuses without `--approved` (#1704); a broken
+baseline file fails the run; and the tree itself, where every tool is one
+baseline file with an adapter and a page, and no code lists the tools.
+`rational-trains/ci/test/raise-approval-1704.test.mjs` holds the raise check
+(#1704) in a throwaway git repository: a raise committed with the trailer
+passes; the same raise without it, with another repository's link, or not
+committed fails naming the rule; a lowering passes; a raise in
+`system-baseline/` is held the same way. `release-mark-1392.test.mjs` adds
+that a release run whose baselines only went down passes.
+`rational-trains/ci/test/copy-not-measured-404.test.mjs` holds #404 in a
+fixture product with a copy: its baseline folders are its own alone (unset,
+`none` and a folder in the copy read none); the stage gives the same numbers
+and verdict with and without findings planted in `rational-trains/`, and
+counts one planted outside it; jscpd refuses a report naming a copy file in
+either clone order; depcruise's `imports` and `unresolved` are the same with
+and without a module followed into the copy; semgrep, gitleaks and deps leave
+the copy out; a refresh that moves the copy's baselines raises nothing.
+`rational-trains/ci/test/release-ratchet-1381.test.mjs` holds the release
+(#1381), with stand-in runs and no network: a release run with slack fails and
+a car run does not; only the queue's run into `main` is marked; the run is
+exactly the released commit's; the release lowers, never raises, leaves a tool
+that did not run alone, and refuses without its run; a cart's and a
+train's release write the lowered baseline into their commit and their PR;
+and the queue runs a release run once more when only a missing enforced
+result failed it, on recorded summaries, never for another failure, a stale
+cache or a merge into a train branch (#1700).
+`rational-trains/ci/test/local-static.test.mjs` holds the check before the
+upload (#1779): its verdict and the cloud stage's agree on one stand-in tree; a
+tool with no binary is skipped with a line and fails nothing; it writes no
+baseline, leaves nothing in the tree and leaves the raise check to the cloud;
+at most half the free cores run tools at once; and `cloud-test.sh` runs it
+after the context and before the upload; a tool not installed here is
+skipped, even under `RT_STATIC_MISSING=fail` (#745).
+`rational-trains/ci/test/static-missing.test.mjs` holds #745: the stage names
+a command off the `PATH` and a `FROM_DIRS` folder not there, never for a tool
+off or not applicable; `warn` passes with the warning in the log and the
+wrapper's lines, `fail` fails the run, and the queue does not retry it; a
+release with an enforcing baseline holds under both.
+`rational-trains/ci/test/release-mark-1392.test.mjs` holds where the mark
+goes (#1392): with a marked context at the tree's root, `summarise`,
+`report.mjs` and the ratchet, naming no `STATIC_CONTEXT`, judge a run with
+slack as a car's; named, they fail it; and `run-tests.sh` names it on those
+two command lines only, never exported.

@@ -1,0 +1,26 @@
+{
+  "trains": [
+    { "event_id": "900:state:running", "train_issue": 900, "recorded_at": "2026-11-10T09:00:00.000Z", "source": "t", "state": "running", "forced": false, "from_state": null, "kind": null, "short_name": "Status", "version": "0.9.0", "detail": null }
+  ],
+  "train_inputs": [
+    { "event_id": "900:roster:901 902 903", "train_issue": 900, "input": "roster", "value": "901 902 903", "said_at": "2026-11-10T09:00:00.000Z" },
+    { "event_id": "900:plan:902:title:x", "train_issue": 900, "input": "plan:902:title", "value": "The second car", "said_at": "2026-11-10T09:00:00.000Z" },
+    { "event_id": "900:plan:903:depends:x", "train_issue": 900, "input": "plan:903:depends", "value": "902", "said_at": "2026-11-10T09:00:00.000Z" }
+  ],
+  "cars": [
+    { "pr": 1901, "recorded_at": "2026-11-10T09:30:00.000Z", "source": "sync", "car_issue": 901, "train_issue": 900, "state": "MERGED", "opened_at": "2026-11-10T09:30:00.000Z", "branch": "feat/901-a" },
+    { "pr": 1902, "recorded_at": "2026-11-10T10:00:00.000Z", "source": "sync", "car_issue": 902, "train_issue": 900, "state": "OPEN", "opened_at": "2026-11-10T10:00:00.000Z", "branch": "feat/902-b" }
+  ],
+  "review_runs": [
+    { "pr": 1902, "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "reviewer": "sonnet", "recorded_at": "2026-11-10T10:30:00.000Z", "source": "car-report", "round": 1, "gate": "PASS", "kept": 2, "verified_real": 1, "verified_false": 1 }
+  ],
+  "test_runs": [
+    { "run_id": "r1", "recorded_at": "2026-11-10T10:20:00.000Z", "source": "wrapper", "started_at": "2026-11-10T10:20:00.000Z", "pr": 1902, "branch": "feat/902-b", "commit": "bbbbbbb", "verdict": "PASSED", "wall_seconds": 300, "from_summary": true }
+  ],
+  "car_events": [
+    { "event_id": "1902:pr_opened", "recorded_at": "2026-11-10T10:00:00.000Z", "source": "t", "ts": "2026-11-10T10:00:00.000Z", "stage": "pr_opened", "pr": 1902 },
+    { "event_id": "1902:handed_back:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:f00d", "recorded_at": "2026-11-10T10:40:00.000Z", "source": "car-result", "ts": "2026-11-10T10:40:00.000Z", "stage": "handed_back", "pr": 1902, "detail": "ready" },
+    { "event_id": "1902:handed_back:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:886a190d070c", "recorded_at": "2026-11-10T11:00:00.000Z", "source": "car-result", "ts": "2026-11-10T11:00:00.000Z", "stage": "handed_back", "pr": 1902, "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "detail": "blocked: a command refused" },
+    { "event_id": "1902:handed_back:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:886a190d070c:refused:1", "recorded_at": "2026-11-10T11:00:00.000Z", "source": "car-result", "ts": "2026-11-10T11:00:00.000Z", "stage": "handed_back", "pr": 1902, "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "detail": "git push --force" }
+  ]
+}

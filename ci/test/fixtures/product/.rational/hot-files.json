@@ -1,0 +1,150 @@
+{
+  "$comment": "Hot shared files (#704): files that any car of a kind changes, whatever its own area. When the conductor plans a train's lanes, a car of that kind gets the file in its touches column, and two cars that may touch the same hot file run one after the other (docs/designs/train-lanes.md, sections 1 and 2). The release queue marks an overlap on one of them as (hot). Add a file when a train's cars met on it, with where they did; rational-trains/cloud-reviewer/test/queue-race-hot-files.test.mjs fails when a path no longer exists.",
+  "files": [
+    {
+      "path": "apps/web/src/test/doctrine/analyticsPrivacy.test.js",
+      "when": "a car adds or changes a PostHog event",
+      "seen": "#501 and #583 on train #504: the queue stopped on the conflict and the conductor merged it by hand; 3 cars of train #588"
+    },
+    {
+      "path": "docs/designs/analytics.md",
+      "when": "a car adds or changes a PostHog event",
+      "seen": "the same conflict on train #504 (3 cars there); 6 cars of train #588"
+    },
+    {
+      "path": "apps/web/src/utils/analytics.js",
+      "when": "a car adds or changes a PostHog event",
+      "seen": "3 cars of train #588"
+    },
+    {
+      "path": "apps/web/src/flags/registry.js",
+      "when": "a car adds, launches or removes a feature flag",
+      "seen": "#606, then #500 (launch-watchlist); #685 on train #707"
+    },
+    {
+      "path": "apps/web/src/content/cardInfo.js",
+      "when": "a car adds or changes a card or its (i) explanation",
+      "seen": "#501 and #156 on train #504; 3 cars of train #588"
+    },
+    {
+      "path": "apps/web/src/content/cardTitles.js",
+      "when": "a car adds or renames a card",
+      "seen": "goes with cardInfo.js: #501, #447, #450, #534"
+    },
+    {
+      "path": "apps/web/src/test/doctrine/cardSources.js",
+      "when": "a car adds a card or a screen that renders cards",
+      "seen": "#501 and #156 on train #504"
+    },
+    {
+      "path": "apps/web/src/test/doctrine/allowlist.js",
+      "when": "a car argues a doctrine allowlist entry (banned vocabulary, fixed list)",
+      "seen": "2 cars of train #588; #500 on train #504"
+    },
+    {
+      "path": "docs/README.md",
+      "when": "a car adds or renames a docs page",
+      "seen": "6 cars of train #504 (it auto-merged), 3 of #616, 3 of #588; #705 and #687 on train #707"
+    },
+    {
+      "path": "CLAUDE.md",
+      "when": "a car changes the skill routing, the imports or the list of instruction files (its rules moved out in #948, the system's out of every session in #1443)",
+      "seen": "6 cars of train #616; #662, #685 and #687 on train #707"
+    },
+    {
+      "path": "rational-trains/instructions/trains.md",
+      "when": "a car changes a rule of the trains: the control issue, lanes, the gate, the close-out",
+      "seen": "the history of docs/designs/conductor-rules.md (CLAUDE.md before #948), one file until #1443 split it into this one, reviews.md and release.md: 6 cars of train #616; #662, #685 and #687 on train #707"
+    },
+    {
+      "path": "rational-trains/instructions/reviews.md",
+      "when": "a car changes a review rule or the ladder of rounds",
+      "seen": "the history of docs/designs/conductor-rules.md (CLAUDE.md before #948), one file until #1443 split it into this one, trains.md and release.md: 6 cars of train #616; #662, #685 and #687 on train #707"
+    },
+    {
+      "path": "rational-trains/instructions/release.md",
+      "when": "a car changes the versions, the release notes, the queue or the merge",
+      "seen": "the history of docs/designs/conductor-rules.md (CLAUDE.md before #948), one file until #1443 split it into this one, trains.md and reviews.md: 6 cars of train #616; #662, #685 and #687 on train #707"
+    },
+    {
+      "path": "AGENTS.md",
+      "when": "a car changes an any-agent working rule (worktrees, the docs, the three migration prohibitions) or a pointer to the instruction files",
+      "seen": "CLAUDE.md's history, whose cross-tool rules moved here in #948: its Testing and Linting sections changed by #670, #671, #693 and #971"
+    },
+    {
+      "path": ".github/ISSUE_TEMPLATE/autopilot-train.md",
+      "when": "a car changes the train procedure",
+      "seen": "6 cars of train #616; #662, #685 and #705 on train #707"
+    },
+    {
+      "path": ".github/ISSUE_TEMPLATE/ambulance-train.md",
+      "when": "a car changes the train procedure: its standing sections mirror autopilot-train.md's word for word, and ambulance.test.mjs holds them equal",
+      "seen": "#779 on train #780 could not make one autopilot-train.md edit without it, and the edit moved to #774 with this file added to its touches (#780's retrospective)"
+    },
+    {
+      "path": "docs/designs/quality-metrics.md",
+      "when": "a car changes the quality data, the board or Train Guard",
+      "seen": "6 cars of train #616; #711 and #709 on train #707"
+    },
+    {
+      "path": "rational-trains/quality/project-fields.mjs",
+      "when": "a car adds or changes a board field",
+      "seen": "3 cars of train #616; #711 and #687 on train #707"
+    },
+    {
+      "path": "docs/designs/ios-standard.md",
+      "when": "a car fixes a behaviour on the iPhone",
+      "seen": "#532, #574 and #603 on train #504"
+    },
+    {
+      "path": "apps/web/src/pages/dashboard/components/IncomeHistory.js",
+      "when": "a car changes a dashboard card or a stream tile",
+      "seen": "#881 and #863 on train #702: in no car's touches column, both changed it, and the queue caught it; the merge was resolved by hand in #863's worktree, then re-tested and re-reviewed (#971)"
+    },
+    {
+      "path": "apps/web/src/pages/dashboard/components/Affordability.js",
+      "when": "a car changes a dashboard card or a stream tile",
+      "seen": "goes with IncomeHistory.js (#971): a dashboard card, 7 to 10 commits each from 2026-09-25 to 2026-10-14"
+    },
+    {
+      "path": "apps/web/src/pages/dashboard/components/Cagr.js",
+      "when": "a car changes a dashboard card or a stream tile",
+      "seen": "goes with IncomeHistory.js (#971): a dashboard card, 7 to 10 commits each from 2026-09-25 to 2026-10-14"
+    },
+    {
+      "path": "apps/web/src/pages/dashboard/components/CashSources.js",
+      "when": "a car changes a dashboard card or a stream tile",
+      "seen": "goes with IncomeHistory.js (#971): a dashboard card, 7 to 10 commits each from 2026-09-25 to 2026-10-14"
+    },
+    {
+      "path": "apps/web/src/pages/dashboard/components/Debts.js",
+      "when": "a car changes a dashboard card or a stream tile",
+      "seen": "goes with IncomeHistory.js (#971): a dashboard card, 7 to 10 commits each from 2026-09-25 to 2026-10-14"
+    },
+    {
+      "path": "apps/web/src/pages/dashboard/components/Outlook.js",
+      "when": "a car changes a dashboard card or a stream tile",
+      "seen": "goes with IncomeHistory.js (#971): a dashboard card, 7 to 10 commits each from 2026-09-25 to 2026-10-14"
+    },
+    {
+      "path": "apps/web/src/pages/dashboard/components/ReturnOnCapital.js",
+      "when": "a car changes a dashboard card or a stream tile",
+      "seen": "goes with IncomeHistory.js (#971): a dashboard card, 7 to 10 commits each from 2026-09-25 to 2026-10-14"
+    },
+    {
+      "path": "apps/web/src/shared/ui/Tile.js",
+      "when": "a car changes a dashboard card or a stream tile",
+      "seen": "goes with IncomeHistory.js (#971): every stream tile is drawn by it, 15 commits from 2026-09-25 to 2026-10-14"
+    },
+    {
+      "path": "apps/web/src/pages/dashboard/components/StreamCard/StreamCard.js",
+      "when": "a car changes a dashboard card or a stream tile",
+      "seen": "goes with Tile.js (#971)"
+    },
+    {
+      "path": "apps/web/src/pages/dashboard/streams.js",
+      "when": "a car changes what a stream tile counts",
+      "seen": "#881 on train #702, beside #863 on IncomeHistory.js; 54 commits from 2026-09-25 to 2026-10-14, the most changed file of the dashboard (#971)"
+    }
+  ]
+}

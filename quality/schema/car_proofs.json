@@ -1,0 +1,84 @@
+[
+  {
+    "name": "pr",
+    "type": "INT64",
+    "mode": "REQUIRED",
+    "description": "The car's pull request. With head and sha256, the key: read car_proofs_latest, the newest row per key (#1507)."
+  },
+  {
+    "name": "head",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "The full commit the proof is of: the car's worktree HEAD, which ci/car-proof.mjs refuses unless it equals the branch's pushed head."
+  },
+  {
+    "name": "sha256",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "The stored file's SHA-256, hex: its name in the store, so storing the same file again writes the same object and the same key."
+  },
+  {
+    "name": "recorded_at",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED",
+    "description": "When this row was written. Append-only: read car_proofs_latest. The partition column."
+  },
+  {
+    "name": "kind",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "screenshot (PNG, JPEG, WebP), recording (MP4, WebM) or file (PDF), from the file's own first bytes, never its name."
+  },
+  {
+    "name": "caption",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "What the file shows, in the developer's words, scrubbed of anything shaped like a secret and cut to 200 characters."
+  },
+  {
+    "name": "object",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "The file's path in the store: evidence/proofs/<pr>/<head>/<sha256>.<ext>, in the reports bucket, or under the reports folder for a SQLite journal."
+  },
+  {
+    "name": "url",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "The link a person opens: the private bucket's object (it opens for those with access, never for anyone), or a file:// link on this machine. Never a GitHub upload."
+  },
+  {
+    "name": "bytes",
+    "type": "INT64",
+    "mode": "NULLABLE",
+    "description": "The file's size in bytes, at most 20 MB."
+  },
+  {
+    "name": "content_type",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "The file's media type as stored: image/png, image/jpeg, image/webp, video/mp4, video/webm or application/pdf."
+  },
+  {
+    "name": "source",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "The writer: car-proof, the table's one writer (ci/car-proof.mjs)."
+  },
+  {
+    "name": "repo",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "The repository (owner/name) of the deployment that wrote the row (#1638): stamped by the journal's one writer, and only for a deployment that names itself (RT_DEPLOYMENT, #1635). NULL is the first deployment's: its writers never set it."
+  },
+  {
+    "name": "rt_version",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "The version of the system whose code wrote the row (#1749): the semver in the writing checkout's own version file under rational-trains/ (#1746), stamped by the journal's one writer. NULL when that file is missing or not semver: never a guess."
+  },
+  { "name": "plugin_version", "type": "STRING", "mode": "NULLABLE", "description": "The version of the Claude Code plugin that ran the process that did the work (#939): the semver in the manifest under CLAUDE_PLUGIN_ROOT, stamped by the journal's one writer. NULL where no plugin ran it or the manifest is unreadable: never a guess." },
+  { "name": "node_version", "type": "STRING", "mode": "NULLABLE", "description": "The Node.js version of the process that did the work (#939), as process.versions.node gives it, stamped by the journal's one writer. NULL for a writer that carried none: never a guess." },
+  { "name": "settings_digest", "type": "STRING", "mode": "NULLABLE", "description": "The settings digest of the process that did the work (#938, #939): settings_snapshots holds its rows under this digest. Stamped by the journal's one writer. NULL for a writer that carried none: never a guess." },
+  { "name": "car_issue", "type": "INTEGER", "mode": "NULLABLE", "description": "The car the row is of (#1995): its writer's explicit car, else its car branch's (feat/<car>-<slug> or fix/<car>-<slug>); NULL where the writer could not know it, never a guess, and for a row written before the column. Beside pr, which stays the key (#1582)." }
+]

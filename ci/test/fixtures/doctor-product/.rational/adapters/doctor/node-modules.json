@@ -1,0 +1,13 @@
+{
+  "contract": 1,
+  "kind": "declaration",
+  "seam": "doctor",
+  "adapter": { "id": "node-modules", "version": "1" },
+  "invoke": { "profile": "command", "argv": ["node", "./present.mjs", "--path", "node_modules"] },
+  "enforcement": "enforce",
+  "spec": {
+    "label": "node_modules present",
+    "required": true,
+    "fix": "pnpm install"
+  }
+}

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Factory Center</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%20-8%2040%2040'%3E%3Cpath%20d='M0%2019.5H14L22%2012'%20fill='none'%20stroke='%23f4c025'%20stroke-width='4.5'%20stroke-linejoin='miter'/%3E%3Cpath%20d='M0%204.5H14L22%2012H40'%20fill='none'%20stroke='%2351d68f'%20stroke-width='4.5'%20stroke-linejoin='miter'/%3E%3C/svg%3E">
+<style>
+:root{
+  --bg:#f6f5f1; --panel:#ffffff; --panel2:#f0eee8; --line:#e2dfd6; --ink:#1f1e1c; --mute:#6f6b62; --faint:#9a958a;
+  --accent:#c8643b; --green:#2e7d4f; --red:#b3392f; --chip:#ece9e1; --shadow:0 1px 2px rgba(0,0,0,.06),0 2px 8px rgba(0,0,0,.04);
+  color-scheme:light dark;
+  --font-ui:"Segoe UI Variable Text","Segoe UI Variable","Segoe UI",-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",Inter,Roboto,"Noto Sans",system-ui,sans-serif;
+}
+@media (prefers-color-scheme: dark){:root{
+  --bg:#1a1917; --panel:#232220; --panel2:#2a2926; --line:#383631; --ink:#ece9e1; --mute:#a7a296; --faint:#7a766c;
+  --accent:#e0875f; --green:#5fbf86; --red:#e57368; --chip:#33312d; --shadow:0 1px 2px rgba(0,0,0,.3);
+}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 var(--font-ui);-webkit-font-smoothing:antialiased}
+main{max-width:760px;margin:0 auto;padding:clamp(24px,8vh,72px) 16px 40px}
+h1{display:flex;align-items:center;justify-content:center;gap:10px;margin:0 0 18px;font-size:20px;font-weight:700;letter-spacing:-.01em}
+h1 .logo{width:34px;height:20px;flex:none}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);overflow:hidden}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:12px 16px;border-top:1px solid var(--line)} .row:first-child{border-top:none}
+a.row{color:inherit;text-decoration:none} a.row:hover{background:var(--panel2)} a.row:hover .name{color:var(--accent)}
+.who{flex:1 1 220px;min-width:0;display:flex;flex-direction:column} .name{font-weight:600} .off .name{color:var(--faint)}
+.repo,.why{color:var(--mute);font-size:12.5px;overflow-wrap:anywhere} .said{padding:16px;color:var(--mute)}
+.counts{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.pill{display:inline-flex;align-items:center;gap:5px;padding:1px 8px;border-radius:99px;background:var(--chip);font-size:12px;color:var(--mute);white-space:nowrap}
+.pill.bad{color:var(--red);background:color-mix(in srgb,var(--red) 14%,var(--panel))} .pill.bad::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--red)}
+</style>
+</head>
+<body>
+<main>
+  <h1><svg class="logo" viewBox="0 0 40 24" aria-hidden="true" focusable="false"><path d="M0 19.5H14L22 12" fill="none" stroke="#f4c025" stroke-width="4.5" stroke-linejoin="miter"/><path d="M0 4.5H14L22 12H40" fill="none" stroke="#51d68f" stroke-width="4.5" stroke-linejoin="miter"/></svg><span>Factory Center</span></h1>
+  <div class="panel" id="list"><div class="said">Reading the projects…</div></div>
+</main>
+<script type="module">
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const count = (n, why, word) => (n == null ? `<span class="pill" title="${esc(why)}">? ${word}</span><span class="why">${esc(why)}</span>` : `<span class="pill${word === 'red' && n > 0 ? ' bad' : ''}">${n} ${word}</span>`);
+const rowOf = (d) => `<${d.url ? `a class="row" href="${esc(d.url)}"` : 'div class="row off"'}><span class="who"><span class="name">${esc(d.name)}</span><span class="repo">${esc(d.repo ?? d.deployment ?? 'the first deployment')}</span>${d.why ? `<span class="why">${esc(d.why)}</span>` : ''}${d.restarted && Date.now() - Date.parse(d.restarted.at) < 600_000 ? `<span class="why">The hub restarted its server at ${new Date(d.restarted.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}: ${esc(d.restarted.why)}</span>` : ''}</span>${d.url ? `<span class="counts">${count(d.running, d.running_why, 'running')}${count(d.red, d.red_why, 'red')}</span>` : ''}</${d.url ? 'a' : 'div'}>`;
+const said = (text) => `<div class="said">${esc(text)}</div>`;
+const list = document.getElementById('list');
+try {
+  const r = await fetch('deployments.json');
+  const body = r.ok ? await r.json().catch(() => null) : null;
+  if (!Array.isArray(body?.deployments)) throw new Error(r.ok ? 'an answer that is not the list' : `HTTP ${r.status}`);
+  list.innerHTML = body.deployments.length ? body.deployments.map(rowOf).join('') : said('No project on this machine.');
+} catch (error) {
+  list.innerHTML = said(`The list of projects could not be read (${error.message}): a proxy in front of the hub must pass /deployments.json.`);
+}
+</script>
+</body>
+</html>

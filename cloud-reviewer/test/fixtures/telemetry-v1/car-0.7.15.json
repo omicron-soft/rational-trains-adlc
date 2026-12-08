@@ -1,0 +1,120 @@
+{
+  "v": 1,
+  "kind": "telemetry-car",
+  "rt_version": "0.7.11",
+  "day": "2026-11-03",
+  "car_key": "5d5d137abba72698bdace01b038282be044d84fb09bf0dd438a328a3c5f05a07",
+  "setup": {
+    "journal": "sqlite",
+    "tests": "local",
+    "os": "linux"
+  },
+  "car": {
+    "prs": 1,
+    "code_added": 153,
+    "code_deleted": 19,
+    "files": 3,
+    "lead_seconds": 18000,
+    "developer_model": "claude-opus-5-5",
+    "developer_effort": "xhigh",
+    "review_rounds": 1
+  },
+  "reviews": [
+    {
+      "reviewer": "sonnet",
+      "model": "claude-sonnet-5-5",
+      "effort": "high",
+      "level": "car",
+      "gate": "PASS",
+      "kept": 2,
+      "verified_real": 1,
+      "verified_false": 1,
+      "real_critical": 0,
+      "dropped": 0,
+      "same_place": 0,
+      "changed_read": 4,
+      "changed_files": 4,
+      "seconds": 180,
+      "tokens_input": 420000,
+      "tokens_cached": 380000,
+      "tokens_output": 9000,
+      "cost_usd": 0.42,
+      "billing": "subscription",
+      "harness": "agentic",
+      "late": false
+    },
+    {
+      "reviewer": "claude",
+      "model": "claude-opus-5-5",
+      "effort": "xhigh",
+      "level": "train",
+      "gate": "PASS",
+      "kept": 1,
+      "verified_real": 0,
+      "verified_false": 1,
+      "real_critical": 0,
+      "dropped": 0,
+      "same_place": 0,
+      "changed_read": 4,
+      "changed_files": 4,
+      "seconds": 900,
+      "tokens_input": 1200000,
+      "tokens_cached": 1100000,
+      "tokens_output": 30000,
+      "cost_usd": 2.1,
+      "billing": "subscription",
+      "harness": "agentic",
+      "late": null
+    }
+  ],
+  "findings": {
+    "by_severity": {
+      "P0": 0,
+      "P1": 0,
+      "P2": 1,
+      "P3": 2,
+      "none": 0,
+      "other": 0
+    },
+    "by_verdict": {
+      "real": 1,
+      "false": 2,
+      "design": 0,
+      "test": 0,
+      "unchecked": 0,
+      "pending": 0,
+      "none": 0,
+      "other": 0
+    }
+  },
+  "tests": {
+    "runs": 2,
+    "verdicts": {
+      "PASSED": 1,
+      "FAILED": 1,
+      "other": 0
+    },
+    "tests_total": 1842,
+    "tests_failed": 2,
+    "run_seconds": 1060,
+    "cost_usd": 0.35,
+    "scope": "affected",
+    "files_selected": 31
+  },
+  "gate": {
+    "runs": 2,
+    "waits": 1,
+    "waited_s": 600
+  },
+  "stages": {
+    "tests": 600,
+    "review": 180,
+    "merged_to_live": 300,
+    "live_to_verified": 300
+  },
+  "costs": {
+    "review_usd": 2.52,
+    "test_usd": 0.35,
+    "session_usd": 14.8
+  }
+}

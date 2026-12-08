@@ -1,0 +1,25 @@
+{
+  "contract": 1,
+  "kind": "declaration",
+  "seam": "static",
+  "adapter": {
+    "id": "canary",
+    "version": "1.0.0"
+  },
+  "invoke": {
+    "profile": "module",
+    "argv": ["./canary.mjs"],
+    "env": ["CANARY_GRANTED", "CANARY_WITNESS"],
+    "secrets": ["CANARY_TOKEN"]
+  },
+  "enforcement": "enforce",
+  "spec": {
+    "tool": "canary",
+    "format": "findings",
+    "limitMs": 60000,
+    "module": {
+      "file": "canary.mjs",
+      "notLocal": "it reads its token in the cloud run only"
+    }
+  }
+}

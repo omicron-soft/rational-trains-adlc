@@ -1,0 +1,9 @@
+{
+  "path": ["."],
+  "minTokens": 50,
+  "minLines": 5,
+  "format": ["javascript", "typescript"],
+  "ignore": ["**/test/**", "**/node_modules/**", "**/*.generated.*", "docs/designs/plugin-ui/**"],
+  "noGitignore": true,
+  "failOnEmpty": true
+}

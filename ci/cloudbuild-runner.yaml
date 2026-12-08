@@ -1,0 +1,17 @@
+# Builds the test-runner image (#468). Submitted by rational-trains/ci/cloud-test.sh only when
+# the image for the current dependencies does not exist yet.
+#
+# A template (#944): {{project}} and the other names in double braces are
+# this deployment's, filled in from rational-trains/lib/config.mjs by the script that
+# submits it (node rational-trains/lib/config.mjs --render <this file>), which sends the
+# rendered copy. Cloud Build's own $BUILD_ID and ${_SUBSTITUTIONS} are its own.
+steps:
+  - name: gcr.io/cloud-builders/docker:20.10.24@sha256:2d89b48c704ddcc4a199dd1cc70c21813fb675227600f19cb77e5bbf368012bc
+    args: ['build', '--platform', 'linux/amd64', '-f', 'Dockerfile', '-t', '${_IMAGE}', '.']
+images: ['${_IMAGE}']
+serviceAccount: projects/{{project}}/serviceAccounts/ci-tester@{{project}}.iam.gserviceaccount.com
+options:
+  # The install is the slow part, and it is network- and CPU-bound.
+  machineType: E2_HIGHCPU_8
+  logging: CLOUD_LOGGING_ONLY
+timeout: 1200s

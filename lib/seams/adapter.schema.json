@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "adapter.schema.json",
+  "title": "The product adapter (#1935): the lockfiles a product's root holds, and how its package manager installs, runs a package script and runs a package's binary",
+  "description": "RT_PRODUCT_ADAPTER names one: js, the factory's reference (lib/seams/js.adapter.json), or the path of a declaration of this table; none, no adapter. Unset, js where the root holds one of its lockfiles, else none. lib/seams/product-adapter.mjs reads it; validate.mjs checks a declaration file.",
+  "$defs": {
+    "lockfile": {
+      "description": "A lockfile at the product's root: the manager that writes it, its format and whether the OSV gate scans it.",
+      "type": "object",
+      "required": ["file", "manager", "format", "osv", "installs"],
+      "additionalProperties": false,
+      "properties": {
+        "file": { "description": "Its path from the root.", "$ref": "envelope.schema.json#/$defs/relative" },
+        "manager": { "description": "The manager, a key of managers.", "$ref": "envelope.schema.json#/$defs/name" },
+        "format": { "description": "How it is written: the OSV gate picks its parser by it (pnpm-lock, npm-lock), and a format it has none for is not applicable, with the reason.", "$ref": "envelope.schema.json#/$defs/name" },
+        "osv": { "description": "Whether the OSV gate scans it: false is not applicable, with the reason.", "type": "boolean" },
+        "installs": { "description": "Whether the runner's image installs by it with RT_INSTALL_COMMAND unset: a root holding two such lockfiles is refused, and one holding none asks for RT_INSTALL_COMMAND.", "type": "boolean" }
+      }
+    },
+    "manager": {
+      "description": "A package manager: how it installs, runs a package script (`<command> run <script>`, the script's arguments after the separator) and runs a package's binary (exec, then the binary's name).",
+      "type": "object",
+      "required": ["install", "run", "exec", "filters"],
+      "additionalProperties": false,
+      "properties": {
+        "install": { "description": "Its install by the lockfile, as a person runs it.", "$ref": "envelope.schema.json#/$defs/text" },
+        "run": {
+          "type": "object",
+          "required": ["command", "separator"],
+          "additionalProperties": false,
+          "properties": {
+            "command": { "description": "The program that runs a package script as `<command> run <script>`.", "$ref": "envelope.schema.json#/$defs/name" },
+            "separator": { "description": "The word before a script's arguments, or empty where the manager forwards them as they are.", "type": "string", "pattern": "^\\S*$" }
+          }
+        },
+        "exec": { "description": "The words before a package's binary, the suite's runner among them.", "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^\\S+$" } },
+        "filters": { "description": "Whether its install takes RT_INSTALL_FILTERS, the workspace packages the runner's image installs.", "type": "boolean" }
+      }
+    },
+    "adapter": {
+      "type": "object",
+      "required": ["kind", "id", "lockfiles", "managers", "scripts"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "product-adapter" },
+        "id": { "$ref": "envelope.schema.json#/$defs/name" },
+        "lockfiles": { "description": "In the order they are chosen: the root's installing lockfile, else the first other one it holds.", "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/lockfile" } },
+        "managers": { "type": "object", "additionalProperties": { "$ref": "#/$defs/manager" } },
+        "scripts": { "description": "The manager that runs the package scripts where RT_INSTALL_COMMAND installs, a key of managers.", "$ref": "envelope.schema.json#/$defs/name" }
+      }
+    }
+  }
+}

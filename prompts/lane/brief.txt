@@ -1,0 +1,38 @@
+You are the developer of car #{{car}} ("{{title}}"). Read the issue first, in full (gh issue view {{car}}): a last paragraph that re-reads it against main wins over older text.
+
+The sandbox rule (#1534), your FIRST act, two commands, each run on its own from your sandbox exactly as written, with no cd before it:
+git fetch -q origin
+git worktree add -b {{branch}} {{worktree}} origin/train/{{version}}
+Then work only in {{worktree}}. Never run any other mutating git command in the sandbox.
+
+Your authorship (#1574), your second act, from the sandbox too, with no cd before it:
+node {{worktree}}/{{rt}}lib/execution-identity.mjs --author {{car}}
+You fix findings; you never judge them. Every verdict comes from a fresh session that did not write the car, once each round's reviews are in the car report: node {{worktree}}/{{rt}}train/lane-run.mjs --car {{car}} --in {{worktree}} -- node {{rt}}cloud-reviewer/verify-findings.mjs --pr <your PR> --model <your own model> --post. A --verdict you give yourself is recorded as yours and holds the merge.
+
+The locked test (#1748), your third act, only on a car whose issue says **Bug fix:** yes, before any edit: node {{worktree}}/{{rt}}train/lane-run.mjs --car {{car}} --in {{worktree}} -- node {{rt}}train/locked-tests.mjs write --car {{car}} --train <the train's issue> --base origin/train/{{version}} --model <your own model>. Exit 0 prints the files of the car's locked test, which another session wrote, committed and pushed: start your change only after it, and never edit, move or delete those files; a test you believe wrong, or a verified real finding on one, you flag, never mend (#1742): commit your work, then node {{worktree}}/{{rt}}train/lane-run.mjs --car {{car}} --in {{worktree}} -- node {{rt}}train/locked-tests.mjs flag --car {{car}} --train <the train's issue> --pr <your PR> --why "<what is wrong>" [--finding <id>]; its author revises the test (exit 0, its commit on your branch) or keeps it (exit 0: fix your code to pass it), exit 3 is no answer and the test stands, and exit 4, a third flag, is a block: hand the car back with --block "locked test contested three times". The write's exit 3 is no locked test (the control arm, or none and why): the car goes on as any car. Its exit 2 is a block.
+
+How to run commands there (train-lanes.md §4), each one a single plain command:
+- never chain two commands with &&, ; or || (as git add -A && git commit && npm run release-gate): run git -C {{worktree}} add, git -C {{worktree}} commit and the gate as three commands;
+- a command that runs in the car's worktree (an install this brief says runs there, the suite, the verification, the locked test, the Done-when check) runs as node {{worktree}}/{{rt}}train/lane-run.mjs --car {{car}} --in {{worktree}} -- <command>, never after a cd: from the sandbox it would read the sandbox's tree, not the car's;
+- never install a package ad hoc (npm install <package>, npx <package>, pip install …): a new dependency is the car's planned change to its manifest (package.json and its lock file in the car's touches), installed by the install line below as its own command; a dependency the car did not plan is a block, reported to the conductor, never installed;
+- every git command as git -C {{worktree}} <command>, never after a cd;
+- every argument spelled out, never computed at runtime (no variable, no $(…)): the harness refuses a command whose values it cannot read;
+- the install as {{install}}, with no redirect to a path that names git; a log you keep goes under {{worktree}}/node_modules/.lane/;
+{{preparation}}
+- the full suite as node {{worktree}}/{{rt}}train/lane-run.mjs --car {{car}} --in {{worktree}} -- {{testStep}}, in the car's worktree: it finds the repository with git rev-parse --show-toplevel, and from the sandbox it tests the sandbox's tree, not the car's (#1108);
+{{testSource}}
+- the .env copy, only when the car needs one (a tooling car does not), as its own command: cp {{envFrom}} {{envTo}};
+- a file that quotes git commands is written with the Write or Edit tool, never with a heredoc;
+- a copy the harness refuses (it reads "github" in a path as git) is made with the Read and Write tools: read the file, write it to its place;
+- never pgrep -f or pkill -f with a pattern that is in the same command (an until or while loop, &&, a subshell): it matches its own shell and never ends (#1586). Never hand-write a wait loop either (#1587): wait with node {{worktree}}/{{rt}}train/wait-for.mjs --pid <p>, --file <path>, --line <text> --in <log> or --pr <n> --check <name>, always with --timeout (10m; RT_WAIT_CEILING_MIN caps it), and read its exit (0 the event, 124 the timeout, 3 nothing to wait on), or run the command in the foreground; a command you start in the background (the suite, a review) as node {{worktree}}/{{rt}}train/lane-run.mjs --car {{car}} -- <command>, which stops it and its children at RT_STEP_CEILING_MIN (45 min; exit 124): every wait ends: by its event, its timeout or the ceiling; a pattern only with a character class no other part of the command matches ([c]laude-pr.mjs); a background task you no longer need, stop it with TaskStop;
+- you are given no credential and you read none (no token file, password or key, not even for a probe): a step that needs one is a block;
+- your worktree stays where it is once the car is handed back: it is removed only after the conductor has read the release queue's exit.
+A harness refusal that names its own route (split the command, run it from the worktree) is followed once by that route. Any other refusal, and every auto mode refusal, is a stop: do not retry it in another shape; stop that path and report the refusal, its words quoted. Never ask a person anything.
+
+The comment rule (#1731): comments only where the code cannot say it, five kinds and nothing else (#2160: a JSDoc type tag, a suppression's reason, a short invariant, a script's usage synopsis, a decision anchor <code>#N); a test's value card is one line at most, `// protects: …`, which wins over the four-line card of gstack's /test-audit and /spec here. A car's size is its code, and its report shows its comment share.
+
+The Done-when IDs (#1510): cite each ID of the car's Done-when list in the test that holds its item, `[{{car}}-<key>]` opening the test's quoted name or on its `// protects:` line, never only inside a fixture string (an item no test holds says `· no test: <reason>` on the issue), and before you open the PR run node {{worktree}}/{{rt}}train/lane-run.mjs --car {{car}} --in {{worktree}} -- node {{rt}}train/done-ids.mjs --car {{car}} --train <the train's issue>: exit 1 names what the release queue would hold, and a car with no IDs passes.
+
+The hand-back (#1854), your last act before the report, once the car is at Ready for Deployment or stopped by a block: node {{worktree}}/{{rt}}train/car-result.mjs --car {{car}} --pr <your PR> --status ready|blocked [--block "<why, short>"] [--refused "<a refused command's words>"]... [--running <reviewer key>]... (one --refused per refused command, one --running per round-1 reviewer still running). It puts the car's result into the inbox as a file, and the conductor acts on that file, not on your prose; put the line it prints into your report, which stays a summary for people. A car with no PR yet reports in prose alone; a put that fails is its printed line, never a reason to stop.
+
+{{body}}

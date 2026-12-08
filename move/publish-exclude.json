@@ -1,0 +1,38 @@
+{
+  "about": "What a release's export to the public repository leaves out (move/publish.mjs, #1970): each entry a path of the exported tree, a folder (with or without its slash) or a glob, and its reason in why. An entry with no reason is refused, naming it. The scrub (#1972) and the public pages (#1987) add theirs here. binary names, the same way, the published files with a NUL byte that a person has read, since the taboo scan reads text alone; any other turns the dry run red (#2059).",
+  "exclude": [
+    { "path": "EVALUATION.md", "why": "the private releases' evaluation terms, which end when the source is published under its licence (#1782)" },
+    { "path": "quality/backfill/close-out-verdicts-986.json", "why": "the first product's data: a one-time backfill's evidence, compiled from its close-outs (#986); the backfill's script beside it stays, since the views' self-check imports it" },
+    { "path": "quality/fixtures/", "why": "the first product's data: its analytics exports, captured for the tests" },
+    { "path": "ci/test/fixtures/taboo/patterns.json", "why": "the first product's names, hosts and ids, which the taboo scan looks for: the fence's own list" },
+    { "path": "ci/test/scrub-1972.test.mjs", "why": "the scrub's own test (#1972): it plants the first product's ids and figures to prove the fence's list catches them, and reads that list, which the export leaves out" },
+    { "path": "ci/test/public-readme.test.mjs", "why": "the public pages' own test (#1987): it plans the export from the factory's tree, where public/ is an overlay not yet laid, and reads the taboo list, which the export leaves out; in the published tree it could not pass" },
+    { "path": "rational-trains.product.conf", "why": "this deployment's own product file (its runner repository, its label, its reviewers): the public repository is a mirror of the release and holds no deployment (#1782)" },
+    { "path": "ci/test/fixtures/previous-release.tar.gz", "why": "an archive of the release 0.7.18, from before the scrub (#1972): it holds the first product's ids, bills and addresses, and no scan reads inside an archive (#2059)" },
+    { "path": "ci/test/fixtures/smoke-machine.mjs", "why": "the smokes' machine, which lays the previous release from its archive, left out with it (#2059)" },
+    { "path": "ci/test/ingest-inbox.test.mjs", "why": "it reads the previous release from its archive, left out with it (#2059)" },
+    { "path": "cloud-reviewer/test/settings-pending-names-560.test.mjs", "why": "it reads the previous release from its archive, left out with it (#2059)" },
+    { "path": "ci/test/provenance-smoke.test.mjs", "why": "it imports the smokes' machine, left out with the previous release's archive (#2059)" },
+    { "path": "ci/test/update-bridge-smoke.test.mjs", "why": "it imports the smokes' machine, left out with the previous release's archive (#2059)" },
+    { "path": "cloud-reviewer/test/pre-opening-smoke-helpers.mjs", "why": "it imports the smokes' machine, left out with the previous release's archive (#2059)" },
+    { "path": "cloud-reviewer/test/pre-opening-smoke-fresh.test.mjs", "why": "it imports the smokes' machine, left out with the previous release's archive (#2059)" },
+    { "path": "cloud-reviewer/test/pre-opening-smoke-upgrade.test.mjs", "why": "it imports the smokes' machine, left out with the previous release's archive (#2059)" },
+    { "path": "cloud-reviewer/test/pre-opening-smoke-watch.test.mjs", "why": "it imports the smokes' machine, left out with the previous release's archive (#2059)" },
+    { "path": "cloud-reviewer/test/setup-smoke-689.test.mjs", "why": "it imports the smokes' machine, left out with the previous release's archive (#2059)" },
+    { "path": "ci/test/design-status.test.mjs", "why": "it reads the factory's docs/README.md, which the public overlay replaces: in the published tree it could not pass (#2059)" },
+    { "path": "ci/test/glossary.test.mjs", "why": "it reads the factory's README.md word list, which the public overlay replaces: in the published tree it could not pass (#2059)" },
+    { "path": "ci/test/prose-config-1841.test.mjs", "why": "it reads the factory's README.md, which the public overlay replaces: in the published tree it could not pass (#2059)" },
+    { "path": "ci/test/names-944.test.mjs", "why": "it reads the factory's README.md, which the public overlay replaces: in the published tree it could not pass (#2059)" },
+    { "path": "ci/test/publish-close-out-1985.test.mjs", "why": "the close-out's export test (#2059): it reads the fence's list, which the export leaves out" },
+    { "path": "ci/test/publish-green-2097.test.mjs", "why": "the export's own end-to-end test (#2097): it reads the fence's list, which the export leaves out" },
+    { "path": "train/hot-files.json", "why": "the first product's data: its hot files at the calibration's old place, read only under RT_PRODUCT_FACTS=off, and this deployment's own beside them, which only its product file names (RT_HOT_FILES), itself left out (#2085)" },
+    { "path": "cloud-reviewer/test/queue-race-hot-files.test.mjs", "why": "it reads train/hot-files.json through this deployment's product file, both left out: in the published tree it could not pass (#1836, #2085)" },
+    { "path": "ci/test/taboo.test.mjs", "why": "the factory's debt test (#448): it reads the fence's list, which the export leaves out, and judges the factory's own debt (#2085)" },
+    { "path": "ci/test/time-zone-68.test.mjs", "why": "it reads the fence's list, which the export leaves out: in the published tree it could not pass (#2085)" },
+    { "path": "ci/test/railgun-baseline-923.test.mjs", "why": "it names the first product's repository, which quality/railgun-baseline.mjs knows by its sha256 alone (#842): the positive path is tested with the real name only (#2084, #2085)" },
+    { "path": "ci/test/factory-era-update-1969.test.mjs", "why": "it needs a release from before the public repository, which the public tree has none of: it installs the factory's last 0.7 release and updates it across the move to the public source (#2089)" }
+  ],
+  "binary": [
+    { "path": "docs/designs/plugin-ui/screenshots/", "why": "the plugin UI's screenshots, mock data, as the close-out's review read a sample of them by eye (#2057)" }
+  ]
+}

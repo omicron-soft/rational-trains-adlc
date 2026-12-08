@@ -1,0 +1,67 @@
+# gitleaks' settings for this repository (#673): the secret scan of every car's
+# commits and of the tree under test, in the cloud test run, and of the whole
+# git history by hand. docs/designs/static-analysis/gitleaks.md has the whole of it.
+#
+# The rules are gitleaks' own, those of the version the runner image pins
+# (rational-trains/ci/test-runner.Dockerfile). Nothing is added to them here.
+#
+# Below them, what is NOT a leak, each entry with its reason in `description`:
+# rational-trains/ci/static/gitleaks.mjs counts an allowlist with no
+# description as a finding of its own (suppression-without-reason), held at 0,
+# and inline `gitleaks:allow` comments are not obeyed at all
+# (--ignore-gitleaks-allow), so this file is the one place a finding is let go.
+#
+# Every scan reads this file: the history scan (`gitleaks git`, which names a
+# file from the root), the tree scan (likewise) and the scan of a car's commits
+# (`<commit>/apps/web/...`). So a path here starts with `(^|/)`, and lets a
+# file go wherever it is named. What only the cloud run's tree holds (its
+# packages, the .env it writes, its report) is let go in the tree scan alone,
+# by the adapter (runFiles in rational-trains/ci/static/gitleaks.mjs), never
+# here: here it would let go a secret committed at one of those paths.
+#
+# A real secret is never let go here. It is rotated, and a finding in the
+# history that cannot be undone is listed in .gitleaksignore with its issue.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Test fixtures of the redaction tests: made-up tokens in the shape of a Stripe key and a Google API key, there to prove that apps/web/src/utils/redact.js cuts them out of an error report (#873). None was ever a working key."
+targetRules = ["stripe-access-token", "gcp-api-key"]
+paths = ['''(^|/)apps/web/src/test/utils/redact\.test\.js$''']
+
+[[allowlists]]
+description = "Test fixture of the analytics privacy doctrine: a made-up refresh token in a JSON body, there to prove that a problem report cuts it (#776). Never a working token. In the doctrine's reports part since #1719 split the file."
+targetRules = ["generic-api-key"]
+paths = ['''(^|/)apps/web/src/test/doctrine/analyticsPrivacy(\.reports)?\.test\.js$''']
+
+[[allowlists]]
+description = "Test fixtures of the end-to-end flows' redactor (#667): a JWT whose payload is only a made-up user id, and made-up access and refresh tokens and an apikey, there to prove the redactor cuts them from a failure's text. The file was ci/test/ before #950 moved it; #1550 copied its tools/qa half, the redactor's test included, to tools/qa/test/."
+targetRules = ["jwt", "generic-api-key"]
+paths = ['''(^|/)((rational-trains/)?ci|tools/qa)/test/e2e\.test\.mjs$''']
+
+[[allowlists]]
+description = "Test fixture of the dispatcher's watch (#839, #882): a wait loop whose command line carries a made-up Bearer token, there to prove that no loop command with credentials reaches a comment. The file was tools/cloud-reviewer/ before #950 moved it."
+targetRules = ["curl-auth-header"]
+paths = ['''(^|/)(tools|rational-trains)/cloud-reviewer/test/train-dispatch\.test\.mjs$''']
+
+[[allowlists]]
+description = "The ACME PostHog project's public token (phc_…) in the landing page's notify Function (#1470). A PostHog project token is public by design: it can only send events, the landing page serves the same one to every visitor through its PUBLIC_POSTHOG_KEY build variable, and it reads nothing. Only this value, only in this file: a personal API key (phx_…) or any other value here is still a finding."
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''(^|/)functions/api/notify\.js$''']
+regexes = ['''phc_vrHoUe689EraccGcPfaiYPKCmQCJrReU4ZabN8xE9mkm''']
+
+[[allowlists]]
+description = "The ACME MCP Worker's public configuration (#1479), in its wrangler.toml vars: the dev and production Supabase projects' publishable keys (sb_publishable_…, what the app ships to every browser, which RLS stands behind) and the ACME PostHog project's public token (phc_…, events and flags only). The Worker has no secret by design. Only these three values, only in this file: a secret key (sb_secret_…), a service-role key or any other value here is still a finding."
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''(^|/)apps/agent/wrangler\.toml$''']
+regexes = ['''sb_publishable_VOnFR4BKvEkIWyK_B7jjAw_FJ0OBPWn''', '''sb_publishable_Fau37TWxXHw62BRcFtDGdQ_sPnqyQar''', '''phc_vrHoUe689EraccGcPfaiYPKCmQCJrReU4ZabN8xE9mkm''']
+
+[[allowlists]]
+description = "The Omicron landing page's Web3Forms access key (#7), in the history only (script.js left the root later). Web3Forms access keys are public by design: the key is served in every visitor's page and can only send the form to the inbox it was made for, as the live site's form still does. Not a secret, so not an issue for rotation."
+condition = "AND"
+targetRules = ["generic-api-key"]
+commits = ["52d9f1546fb05cb0afeaeab7c1b51f7020700fbb"]
+paths = ['''(^|/)script\.js$''']

@@ -1,0 +1,647 @@
+#!/usr/bin/env node
+// @ts-check
+//   node train/activate.mjs --tick [--deployment <name>] | --check [--tag v<version>]        (rational-trains/train/activate.mjs in a product's copy)
+// This deployment's dispatcher worktree moves to origin/main (or the release tag --tag names, #949) only once that release is prepared in a candidate checkout,
+// migrated against staged settings, checked and smoked; then it is switched, installed and recorded, or rolled back whole.
+// A release below the installed one is a rollback (#953), never a tick's; a tag rolled back to is held until a later release.
+// --tick runs inside dispatch.sh's lock, --check anywhere else. --check ACTIVATES, as a tick does: it is no dry run (#1163).
+// Its last line is one JSON line. 0 activated or current, 1 a step failed (the installed release kept), 2 usage, 3 something runs.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { SYSTEM_DIR } from '../ci/copy-integrity.mjs';
+import { compareVersions, TAG } from '../ci/copy-refresh.mjs';
+import { systemFolderOf } from '../ci/system-smoke.mjs';
+import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { activationFile, activationHolder, activationLock, clearPendingNames, deploymentOf, heldBy, holdLock, markActivation, readJson, stateDir, tickLock, trainLock, writePendingNames } from '../lib/files.mjs';
+import { holdWithin, letGo } from '../lib/lock.mjs';
+import { REHEARSAL, rehearsalProfile } from '../lib/plugin-refresh.mjs';
+import { runtimeVerdict } from '../lib/runtime.mjs';
+import { COPIED, copyDir, withEntry } from '../lib/session-hook-install.mjs';
+import { ENV_FILE, isNewer, ownVersion, PENDING_NAMES, primaryCheckout, PRODUCT_FILE, readIfThere } from '../lib/settings.mjs';
+import { configFolders } from '../lib/skill-pointers.mjs';
+import { productRoot, systemRoot } from '../lib/system-root.mjs';
+import { keepMigrated, keepRolledBack, ledgerFile, NAME_BRIDGE, nameOut, readLedger, restoreOwned } from '../lib/update-migrations.mjs';
+import { placesOf } from './dispatch-cron.mjs';
+import { isHealthHold, PAUSED } from './dispatch-pause.mjs';
+import { hubFiles, hubRecord, hubUnits, relaunchHub, restoreHubUnits, retireLegacy, watchdogFiles } from './machine.mjs';
+import { digestOf, REFRESH_UNKILLED } from './update-migrate.mjs';
+import { checkMarks, LOCAL_SETTINGS, markLine, MIGRATE, nameLocally, runCommand, settingsStep, smokeStep } from './update-trial.mjs';
+
+const USAGE = 'node train/activate.mjs --tick [--deployment <name>] | --check [--tag v<version>]   (--check activates, as a tick does: it is no dry run)';
+const CANDIDATE = 'candidate';
+const HEALTH = 'train/update-health.mjs';
+const REFRESH = 'lib/plugin-refresh.mjs';
+/** Three checks, a real failure's second run 60 s later, the dispatcher's dry run the longest. */
+const HEALTH_LIMIT_MS = 30 * 60_000;
+export const HEALTH_FILE = 'health.json';
+/** #1101: every deployment's cron line starts in the same second, and one that activates nothing holds the machine's lock for seconds. */
+export const TICK_WAIT_MS = 5 * 60_000;
+const STAGE = 'rational-trains-activation';
+const SHA = /^[0-9a-f]{40}$/;
+/** The step a failed activation's record names. */
+const STEPS = Object.freeze({ fetch: 'reading origin/main', restore: "the rollback's restore", candidate: 'the candidate checkout', names: "the candidate's names", runtime: 'the runtime', prepare: 'the staged migration', check: 'the deployment check', smoke: 'the smoke', switch: 'the switch', install: 'the machine step', record: 'the record' });
+/** The installed release's own installers, run again after a rollback that reached the install; true: on Claude's HOME (#1484). */
+const INSTALLERS = Object.freeze(/** @type {[string, string, boolean][]} */ ([['train/machine.mjs', '--watchdog', false], ['lib/skills.mjs', '--pointers', true], ['lib/session-hook-install.mjs', '--install', true]]));
+
+/**
+ * @typedef {import('./update-trial.mjs').Run} Run
+ * @typedef {keyof typeof STEPS} Step
+ * @typedef {{ version: string | null, sha: string | null }} Release
+ * @typedef {{ version: string | null, sha: string, at: string, caller: string }} Good
+ * @typedef {Partial<Good> & { rolledBack?: string, failed?: Release & { step: Step, why: string, at: string } }} Record  rolledBack: the release a tag's rollback left, held until a later one (#953)
+ * @typedef {'tick' | 'update' | 'install' | 'check'} Caller
+ * @typedef {{ verdict: string, line: string, paused?: string | null }} Health
+ * @typedef {{ code: 0 | 1 | 3, state: 'activated' | 'current' | 'none' | 'failed' | 'busy', caller: Caller, version?: string | null, sha?: string | null, from?: Release, step?: Step, why?: string, health?: Health | null, did: string[], left: string[], lines: string[] }} Activation
+ * @typedef {Omit<Activation, 'caller' | 'lines' | 'did' | 'left'> & { did?: string[], left?: string[] }} Outcome
+ * @typedef {{ file: string, bytes: Buffer | null, mode: number, claude?: boolean }} Saved  claude: a Claude folder's settings.json
+ * @typedef {{ live: string, staged: string, was: string | null }} Staged  was: the live file's digest as the staging read it
+ * @typedef {{ from: string, to: string }} Range
+ * @typedef {{ caller: Caller, run: Run, home: string, deployment: string | null, now: () => Date, wt: string, pauses: string, lines: string[], end: (r: Outcome) => Activation, tag?: string, keepNames?: boolean }} Given  pauses: the dispatcher's state folder; tag: the release tag activated in place of origin/main; keepNames: the pending names are the caller's to clear (#1041)
+ * @typedef {Given & { git: (dir: string, args: string[]) => import('./update-trial.mjs').Ran, env: NodeJS.ProcessEnv, claude: NodeJS.ProcessEnv, here: string, head: string,
+ *   installed: Release, state: string, record: string, cand: string, ledger: string, target: Release, step: Step, saved: Saved[],
+ *   switched: boolean, installing: boolean, stage: string, did: string[], left: string[], down: boolean, restored: string[], hub: import('./machine.mjs').HubUnits }} Pass one activation's state as it goes
+ *   down: a rollback, the target below the installed release; restored: the files its restore wrote, put back on a failure;
+ *   hub: the Factory Center hub's units before the install, put back with its files (#2011)
+ *   env: on the ticks' HOME; claude: the Claude installers' env, on the env's own HOME where RT_TICKS_HOME sets the ticks' apart (#1484)
+ */
+
+export { activationFile };
+
+/** The last record, null where none was written; its `sha` is the release this deployment activated last. @param {string} home @param {string | null} deployment @returns {Record | null} */
+export const readActivation = (home, deployment) => readJson(activationFile(home, deployment));
+
+/** @param {Record | null} r @returns {Good | null} */
+const goodOf = (r) => (typeof r?.sha === 'string' && SHA.test(r.sha) ? { version: r.version ?? null, sha: r.sha, at: r.at ?? '', caller: r.caller ?? '' } : null);
+
+/** @param {string} text */
+const firstLine = (text) => String(text ?? '').trim().split('\n')[0];
+/** @param {unknown} error */
+const messageOf = (error) => firstLine(error instanceof Error ? error.message : String(error));
+/** @param {Release} r */
+const shown = (r) => `${r.version ?? 'no version'} (${r.sha?.slice(0, 8) ?? 'no commit'})`;
+/** @param {{ stdout: string }} r @returns {any} */
+const lastJson = (r) => {
+  try {
+    return JSON.parse(r.stdout.trim().split('\n').at(-1) ?? '');
+  } catch {
+    return null;
+  }
+};
+/** @param {{ status: number | null, stdout: string, stderr: string }} r */
+const said = (r) => `exit ${r.status}: ${firstLine(r.stderr || r.stdout)}`;
+
+/** Renamed into place, so no reader sees half a file; through a link, as the hook's installer writes. @param {string} file @param {Buffer | string} bytes @param {number} mode */
+function put(file, bytes, mode) {
+  const target = fs.existsSync(file) ? fs.realpathSync(file) : file;
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  const tmp = `${target}.${process.pid}`;
+  try {
+    fs.writeFileSync(tmp, bytes, { mode });
+    fs.chmodSync(tmp, mode);
+    fs.renameSync(tmp, target);
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
+/** @param {string} file */
+const modeOf = (file) => {
+  const st = fs.statSync(file, { throwIfNoEntry: false });
+  return st ? st.mode & 0o777 : 0o600;
+};
+
+/** Each regular file as it is, or its absence; a folder there is no file of this snapshot's. @param {string[]} files @returns {Saved[]} */
+const snapshot = (files) =>
+  [...new Set(files)].flatMap((file) => {
+    const st = fs.statSync(file, { throwIfNoEntry: false });
+    return st && !st.isFile() ? [] : [{ file, bytes: st ? fs.readFileSync(file) : null, mode: modeOf(file) }];
+  });
+
+/** A settings.json's keys and hooks but the session hook's own entry; null for a file that is no JSON object. @param {Buffer | null} bytes */
+const besideHook = (bytes) => {
+  try {
+    const json = bytes == null ? {} : JSON.parse(String(bytes));
+    return json && typeof json === 'object' && !Array.isArray(json) ? JSON.stringify(withEntry(json, null)) : null;
+  } catch {
+    return null;
+  }
+};
+
+/** A Claude folder's settings.json goes back only while the hook's entry is all that changed in it; a read that fails is the loop's to say. @param {Saved} s */
+function puttable({ file, bytes, claude }) {
+  if (!claude) return true;
+  try {
+    const was = besideHook(bytes);
+    return was != null && was === besideHook(fs.existsSync(file) ? fs.readFileSync(file) : null);
+  } catch {
+    return true;
+  }
+}
+
+/** @param {Saved[]} saved @returns {{ put: string[], failed: string[] }} */
+function restore(saved) {
+  const kept = saved.filter((s) => !puttable(s));
+  /** @type {{ put: string[], failed: string[] }} */
+  const r = { put: [], failed: kept.map((s) => `NOT put back: ${s.file} (changed beside the session hook's entry while the activation ran, so it is kept as it is)`) };
+  for (const { file, bytes, mode } of saved.filter((s) => !kept.includes(s))) {
+    try {
+      const now = fs.statSync(file, { throwIfNoEntry: false });
+      if (now && !now.isFile()) continue;
+      if (bytes == null ? !now : now && modeOf(file) === mode && fs.readFileSync(file).equals(bytes)) continue;
+      if (bytes == null) fs.rmSync(file);
+      else put(file, bytes, mode);
+      r.put.push(file);
+    } catch (error) {
+      r.failed.push(`NOT put back: ${file} (${messageOf(error)})`);
+    }
+  }
+  return r;
+}
+
+/**
+ * The system's folder and version at a commit, the product's copy first: a product's own VERSION is never the system's.
+ * @param {(args: string[]) => { status: number | null, stdout: string }} git @param {string} sha @returns {{ dir: string, version: string } | null}
+ */
+function systemAt(git, sha) {
+  for (const dir of [SYSTEM_DIR, '']) {
+    const at = (/** @type {string} */ file) => `${sha}:${dir ? `${dir}/` : ''}${file}`;
+    if (git(['cat-file', '-e', at('lib/system-root.mjs')]).status !== 0) continue;
+    const version = git(['show', at('VERSION')]).stdout.trim();
+    return /^\d+\.\d+\.\d+$/.test(version) ? { dir, version } : null;
+  }
+  return null;
+}
+
+/**
+ * #1101: a tick waits for the machine's lock, `waitMs` or TICK_WAIT_MS; every other caller takes it at once. Refused, the
+ * words name its holder by its note (#1163). @param {string} home @param {Caller} caller @param {number} [waitMs] @returns {{ fd: number, why?: undefined } | { fd: null, why: string }}
+ */
+function holdMachine(home, caller, waitMs = caller === 'tick' ? TICK_WAIT_MS : 0) {
+  const lock = activationLock(home);
+  const fd = waitMs <= 0 ? holdLock(lock) : holdWithin(lock, waitMs);
+  if (fd != null) return { fd };
+  return { fd: null, why: `an activation runs: it holds ${lock}${waitMs > 0 ? `, still after ${Math.round(waitMs / 1000)} s of waiting` : ''}; ${heldBy(activationHolder(home))}` };
+}
+
+/**
+ * One activation of this deployment's dispatcher worktree, under the tick's lock (the tick's own with `inTick`, else taken here,
+ * without waiting) and the machine's activation lock, which a tick waits `waitMs` for; a train in dispatch-lock.json activates
+ * nothing (D1 of #961). The release's health check runs once the machine's lock is let go, under the tick's (#1163).
+ * @param {{ caller: Caller, inTick?: boolean, run?: Run, env?: NodeJS.ProcessEnv, home?: string, deployment?: string | null, now?: () => Date, tag?: string, keepNames?: boolean, waitMs?: number }} o
+ * @returns {Activation}
+ */
+export function activate({ caller, inTick = false, run = runCommand, env = process.env, home = env.RT_TICKS_HOME || env.HOME || os.homedir(), deployment = deploymentOf(env), now = () => new Date(), tag, keepNames = false, waitMs }) {
+  /** @type {string[]} */
+  const lines = [];
+  /** @param {Outcome} r @returns {Activation} */
+  const end = (r) => {
+    if (r.state === 'busy' || r.state === 'none') lines.push(`activation: nothing activated, ${r.why}`);
+    return { did: [], left: [], ...r, caller, lines };
+  };
+  const places = placesOf({ env, home, deployment, checkout: () => env.DISPATCH_CHECKOUT || primaryCheckout(productRoot(env)) || productRoot(env) });
+  const wt = places.worktree;
+  if (!fs.existsSync(wt)) return end({ code: 0, state: 'none', why: `no dispatcher worktree here (${wt})` });
+  fs.mkdirSync(places.stateDir, { recursive: true });
+  const tick = tickLock(places.stateDir);
+  fs.mkdirSync(path.dirname(activationLock(home)), { recursive: true });
+  /** @type {number | null} */
+  let own = null;
+  try {
+    own = holdLock(tick);
+    if (own == null && !inTick) return end({ code: 3, state: 'busy', why: `a dispatcher's tick runs: it holds ${tick}` });
+    // #1101: before the machine's lock, so a deployment whose train runs never holds it from the others.
+    const train = trainLock(places.stateDir);
+    if (fs.existsSync(train)) return end({ code: 3, state: 'busy', why: `train #${readJson(train)?.train ?? '?'} runs (${train}): a train keeps the versions it started on, and the tick runs the installed release until it ends` });
+    const machine = holdMachine(home, caller, waitMs);
+    if (machine.fd == null) return end({ code: 3, state: 'busy', why: machine.why });
+    /** @type {{ x: Pass, r: Activation }} */
+    let held;
+    try {
+      markActivation(machine.fd, { caller: `the activation (${caller})`, deployment, now: now() });
+      held = activateHeld({ caller, run, home, deployment, now, wt, pauses: places.stateDir, lines, end, keepNames, ...(tag ? { tag } : {}) }, env);
+    } finally {
+      letGo(machine.fd);
+    }
+    return withHealth(held);
+  } finally {
+    if (own != null) fs.closeSync(own);
+  }
+}
+
+/**
+ * Everything under the machine's lock: the candidate's checks before the switch, and a rollback of every local file, the
+ * ledger and the installed release's units, pointers and hook on any failure; the journal's additive changes stay (D2 of
+ * #961). Once activated, its candidate gone, each account's plugin to its pin.
+ * @param {Given} given @param {NodeJS.ProcessEnv} env @returns {{ x: Pass, r: Activation }}
+ */
+function activateHeld(given, env) {
+  const x = passOf(given, env);
+  const r = activateOnce(x);
+  if (r.state === 'activated') refreshPlugin(x);
+  return { x, r };
+}
+
+/**
+ * The activated release's own health check (#948), whose verdict never rolls it back; a current release whose unknown check
+ * left the health hold on is checked again (#1046 L4). @param {{ x: Pass, r: Activation }} held @returns {Activation}
+ */
+function withHealth({ x, r }) {
+  if (r.state !== 'activated' && (r.state !== 'current' || !heldUnknown(x.pauses, x.head))) return r;
+  const health = checkHealth({ wt: x.wt, run: x.run, env: x.env });
+  if (!health) return r;
+  x.lines.push(...health.lines);
+  return { ...r, health: { verdict: health.verdict, line: health.line, paused: health.paused } };
+}
+
+/** @param {Pass} x @returns {Activation} */
+function activateOnce(x) {
+  try {
+    if (readTarget(x) === x.head) return current(x);
+    const held = holdOf(x);
+    // #1045 L15: --install keeps the release the hold leaves installed; a target below it stays a person's rollback.
+    if (held && x.caller === 'install' && !x.down) {
+      x.lines.push(`activation: current, ${held}`);
+      return x.end({ code: 0, state: 'current', version: x.installed.version, sha: x.installed.sha });
+    }
+    if (held) return x.end({ code: 0, state: 'none', why: held, version: x.installed.version, sha: x.installed.sha });
+    const range = rangeOf(x);
+    if (x.down) restoreDown(x);
+    const candidate = prepare(x, range);
+    validate(x, candidate.view);
+    install(x, range, candidate.there, candidate.files);
+    x.lines.push(...x.left.map((l) => `left for a person: ${l}`), `activation: ${shown(x.target)} activated, from ${shown(x.installed)}`);
+    return x.end({ code: 0, state: 'activated', version: x.target.version, sha: x.target.sha, from: x.installed, did: x.did, left: x.left });
+  } catch (error) {
+    return failed(x, messageOf(error));
+  } finally {
+    dropCandidate(x);
+  }
+}
+
+/** @param {Given} given @param {NodeJS.ProcessEnv} env @returns {Pass} */
+function passOf(given, env) {
+  const { run, home, deployment, wt } = given;
+  const git = (/** @type {string} */ dir, /** @type {string[]} */ args) => run('git', ['-C', dir, ...args]);
+  const here = systemFolderOf(wt);
+  const head = git(wt, ['rev-parse', 'HEAD']).stdout.trim();
+  const state = stateDir(home, deployment);
+  const ticks = { ...env, HOME: home, RT_DEPLOYMENT: deployment ?? '' };
+  return {
+    ...given,
+    git,
+    env: ticks,
+    claude: env.RT_TICKS_HOME && env.HOME && env.HOME !== home ? { ...ticks, HOME: env.HOME, RT_TICKS_HOME: home } : ticks,
+    here,
+    head,
+    installed: { version: ownVersion(path.join(wt, here, 'VERSION')), sha: SHA.test(head) ? head : null },
+    state,
+    record: activationFile(home, deployment),
+    cand: path.join(state, CANDIDATE),
+    ledger: ledgerFile(home, deployment),
+    target: { version: null, sha: null },
+    step: 'fetch',
+    saved: [],
+    switched: false,
+    installing: false,
+    stage: '',
+    did: [],
+    left: [],
+    down: false,
+    restored: [],
+    hub: {},
+  };
+}
+
+/**
+ * origin/main's commit, or x.tag's as origin has it (a local tag that differs fails the fetch), its release kept in x.target,
+ * from a worktree the tick would run: detached and clean. @param {Pass} x
+ */
+function readTarget(x) {
+  const { git, wt, tag } = x;
+  if (git(wt, ['symbolic-ref', '-q', 'HEAD']).status === 0) throw new Error(`${wt} is on a branch; the dispatcher's worktree must be detached`);
+  const status = git(wt, ['status', '--porcelain']);
+  if (status.status !== 0 || status.stdout.trim()) throw new Error(`${wt} has local changes, or its status could not be read (git -C ${wt} status): a person looks at them, nobody discards them`);
+  const [ref, name] = tag ? [`refs/tags/${tag}:refs/tags/${tag}`, `refs/tags/${tag}`] : ['main', 'origin/main'];
+  const fetched = git(wt, ['fetch', '-q', 'origin', ref]);
+  if (fetched.status !== 0) throw new Error(`git fetch failed (${firstLine(fetched.stderr)})`);
+  const sha = git(wt, ['rev-parse', '--verify', '-q', `${name}^{commit}`]).stdout.trim();
+  const at = SHA.test(sha) ? systemAt((args) => git(wt, args), sha) : null;
+  if (!at) throw new Error(`${tag ?? name} (${sha.slice(0, 12) || 'unreadable'}) holds no system with a VERSION, in ${SYSTEM_DIR}/ nor at its root`);
+  x.target = { version: at.version, sha };
+  x.down = x.installed.version != null && compareVersions(at.version, x.installed.version) < 0;
+  return sha;
+}
+
+/** #953: why this activation leaves the installed release: a tick never rolls back, and a tag rolled back to holds. @param {Pass} x @returns {string | null} */
+function holdOf(x) {
+  if (x.down && (x.caller === 'tick' || x.caller === 'install')) return `${x.tag ?? 'origin/main'}'s ${shown(x.target)} is below the installed ${shown(x.installed)}: a rollback is a person's, ${x.here ? `node ${x.here}/train/update.mjs --machine` : `node train/update.mjs --to v${x.target.version}`} (#953)`;
+  const past = readActivation(x.home, x.deployment)?.rolledBack;
+  if (x.tag || typeof past !== 'string' || compareVersions(String(x.target.version), past) > 0) return null;
+  return `${shown(x.installed)} is held, rolled back from v${past}, until a release later than v${past} (#953)`;
+}
+
+/**
+ * #953 G11: the settings records of every entry newer than the target put back, before any older code writes the ledger
+ * (#952's bridge); what it writes, and the ledger, are put back as they were if the activation fails. @param {Pass} x
+ */
+function restoreDown(x) {
+  x.step = 'restore';
+  const above = String(x.target.version);
+  const envFile = path.join(primaryCheckout(x.wt) ?? x.wt, ENV_FILE);
+  const bridge = compareVersions(above, NAME_BRIDGE) < 0;
+  x.restored = [x.ledger, ...(bridge ? [envFile] : []), ...readLedger(x.ledger).history.filter((r) => compareVersions(r.entry, above) > 0).map((r) => r.file)];
+  saveOnce(x, snapshot(x.restored));
+  const r = restoreOwned({ ledger: x.ledger, update: null, above });
+  if (!r.ok) throw new Error(String(r.why));
+  x.lines.push(...r.lines.map((l) => `the rollback's restore: ${l}`));
+  x.did.push(`the settings newer than ${above}: ${r.restored.length} record(s) restored${r.left.length ? `, ${r.left.length} left` : ''}`);
+  x.left.push(...r.left.map((l) => `${l}: put it back by hand, its record is in ${x.ledger}`));
+  // #1415 G1: after the restore, so a line it puts back is never written twice; the installed release's product file names it.
+  const named = bridge ? nameLocally({ value: nameOut(readIfThere(path.join(x.wt, PRODUCT_FILE)) ?? '', PRODUCT_FILE).value, read: envFile, write: envFile, deployment: x.deployment, env: x.env }) : null;
+  if (named) x.did.push(`the rollback's bridge (${NAME_BRIDGE}): ${named}`);
+}
+
+/** Only the installed release whose machine step passed, never the fetched one. @param {Pass} x @param {string} at @returns {Good | null} */
+function baseline(x, at) {
+  const { version, sha } = x.installed;
+  return sha && version && readLedger(x.ledger).migrated === version ? { version, sha, at, caller: x.caller } : null;
+}
+
+/** @param {Pass} x */
+function current(x) {
+  const adopted = goodOf(readActivation(x.home, x.deployment))?.sha === x.head ? null : baseline(x, x.now().toISOString());
+  if (adopted) put(x.record, `${JSON.stringify(adopted)}\n`, 0o644);
+  x.lines.push(`activation: current, ${shown(x.target)}${adopted ? `; recorded in ${x.record}` : ''}`);
+  return x.end({ code: 0, state: 'current', version: x.target.version, sha: x.target.sha });
+}
+
+/** From a range an update left open, else the last migrated release, else the installed one; never short of the target. @param {Pass} x @returns {Range} */
+function rangeOf(x) {
+  const l = readLedger(x.ledger);
+  const from = l.update?.from ?? l.migrated ?? x.installed.version;
+  if (!from) throw new Error(`the installed release's version is not known: ${path.join(x.wt, x.here, 'VERSION')} reads none, and ${x.ledger} names none`);
+  const to = String(x.target.version);
+  return { from, to: compareVersions(to, from) < 0 && !x.down ? from : to };
+}
+
+/** @param {Pass} x @param {Range} range */
+function prepare(x, range) {
+  const { git, run, cand } = x;
+  x.step = 'candidate';
+  dropCandidate(x);
+  const added = git(x.wt, ['worktree', 'add', '-q', '-f', '--detach', cand, String(x.target.sha)]);
+  if (added.status !== 0) throw new Error(`git worktree add failed (${firstLine(added.stderr)})`);
+  const there = systemFolderOf(cand);
+  const sys = path.join(cand, there);
+  const env = { ...x.env, RT_PRODUCT_ROOT: cand };
+  x.step = 'names';
+  pendNames(x, sys, env);
+  x.step = 'runtime';
+  const runtime = runtimeVerdict({ tree: sys, run });
+  x.lines.push(runtime.line);
+  if (!runtime.ok) throw new Error(`${runtime.reason}: ${runtime.fix}`);
+  x.step = 'prepare';
+  const tool = path.join(sys, MIGRATE);
+  if (!fs.existsSync(tool)) throw new Error(`the candidate has no ${path.join(there, MIGRATE)}`);
+  x.stage = path.join(git(cand, ['rev-parse', '--absolute-git-dir']).stdout.trim(), STAGE);
+  const p = run(process.execPath, [tool, '--prepare', '--stage', x.stage, '--from', range.from, '--to', range.to], { cwd: cand, env });
+  const out = lastJson(p);
+  if (p.status !== 0 || out?.ok !== true || !Array.isArray(out.files)) throw new Error(out?.why ?? said(p));
+  /** @type {Staged[]} */
+  const files = out.files;
+  if (!files.every((f) => f.was === null || typeof f.was === 'string')) throw new Error(`the candidate's ${MIGRATE} --prepare names no state its staging read`);
+  x.lines.push(...(out.steps ?? []).map((/** @type {string} */ s) => `the staged migration: ${s}`));
+  return { there, files, view: { ...env, [LOCAL_SETTINGS]: out.localDir } };
+}
+
+/** The first snapshot of a file is the one a rollback restores. @param {Pass} x @param {Saved[]} saved */
+function saveOnce(x, saved) {
+  const mine = new Set(x.saved.map((s) => s.file));
+  x.saved.push(...saved.filter((s) => !mine.has(s.file)));
+}
+
+/** The candidate's names, so the installed loader takes a key it adds (as update.mjs records them, #560). @param {Pass} x @param {string} sys @param {NodeJS.ProcessEnv} env */
+function pendNames(x, sys, env) {
+  const file = path.join(x.state, PENDING_NAMES);
+  const n = x.run(process.execPath, [path.join(sys, 'lib/settings.mjs'), '--names'], { cwd: x.cand, env });
+  const out = lastJson(n);
+  if (n.status !== 0 || !Array.isArray(out?.names) || !Array.isArray(out?.was)) throw new Error(`lib/settings.mjs --names printed no names (${said(n)})`);
+  // #961 L5: an open update's newer names stay, unsnapshotted so no rollback touches them; clearPendingNames keeps them.
+  const open = readJson(file)?.version;
+  if (typeof open === 'string' && isNewer(open, String(x.target.version))) return;
+  x.saved.push(...snapshot([file]));
+  writePendingNames(x.home, x.deployment, { version: String(x.target.version), names: out.names, was: out.was });
+}
+
+/** The machine's one session hook copy, each file it holds or its installer lays, and each Claude folder's settings.json. @param {Pass} x @returns {Saved[]} */
+function hookFiles(x) {
+  const home = String(x.claude.HOME);
+  const dir = copyDir(home);
+  const held = fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true }).map((f) => path.join(dir, String(f))) : [];
+  let folders = [path.join(home, '.claude')];
+  try {
+    folders = configFolders(x.claude);
+  } catch {
+    // A loader that refuses a line reads no account list: ~/.claude alone.
+  }
+  return [...snapshot([...held, ...COPIED.map((f) => path.join(dir, f))]), ...snapshot(folders.map((f) => path.join(f, 'settings.json'))).map((s) => ({ ...s, claude: true }))];
+}
+
+/** The candidate's check against the installed one's, a newly red item alone blocking, then its smoke, both on the staged view. @param {Pass} x @param {NodeJS.ProcessEnv} view */
+function validate(x, view) {
+  x.step = 'check';
+  const checked = settingsStep(checkMarks(x.wt, x.run, x.env), checkMarks(x.cand, x.run, view), { down: x.down });
+  x.lines.push(...checked.lines);
+  if (!checked.ok) throw new Error(checked.blocking.map(markLine).join('; ') || checked.lines[0]);
+  x.step = 'smoke';
+  const smoke = smokeStep(x.cand, x.run, view);
+  x.lines.push(...smoke.lines);
+  if (!smoke.ok) throw new Error(smoke.lines[0]);
+}
+
+/**
+ * The switch, the staged files made live with their ledger, then the release's own machine step, which takes the lock this run
+ * holds as its own; the record last. A file changed since the staging read it stops it first: its staged copy would undo the
+ * change. What a rollback restores is read here, the staged files as the staging read them, before anything is installed.
+ * @param {Pass} x @param {Range} range @param {string} there @param {Staged[]} files
+ */
+function install(x, range, there, files) {
+  const sha = String(x.target.sha);
+  x.step = 'switch';
+  const live = snapshot(files.map((f) => f.live));
+  const moved = files.filter((f) => digestOf(live.find((s) => s.file === f.live)?.bytes) !== f.was).map((f) => f.live);
+  if (moved.length) throw new Error(`changed while the activation ran, so its staged copy is stale: ${moved.join(', ')}; run it again`);
+  saveOnce(x, [...live, ...snapshot([x.ledger, ...watchdogFiles({ home: x.home, deployment: x.deployment }), ...hubFiles({ home: x.home })]), ...hookFiles(x)]);
+  x.hub = hubUnits({ home: x.home, run: x.run });
+  x.switched = true;
+  const checkedOut = x.git(x.wt, ['checkout', '-q', '--detach', sha]);
+  if (checkedOut.status !== 0) throw new Error(`git checkout failed (${firstLine(checkedOut.stderr)})`);
+  x.step = 'install';
+  x.installing = true;
+  for (const f of files) put(f.live, fs.readFileSync(f.staged), modeOf(f.live));
+  const m = x.run(process.execPath, [path.join(x.wt, there, MIGRATE), '--machine', '--held', '--from', range.from, '--to', range.to], { cwd: x.wt, env: { ...x.claude, RT_PRODUCT_ROOT: x.wt } });
+  const out = lastJson(m);
+  x.did.push(...(out?.did ?? []));
+  x.left.push(...(out?.left ?? []));
+  x.lines.push(...m.stdout.trim().split('\n').slice(0, -1).filter(Boolean), ...x.did);
+  if (m.status !== 0 || out?.ok !== true) throw new Error(out?.why ?? said(m));
+  (x.down ? keepRolledBack : keepMigrated)(x.ledger, range.to);
+  if (!x.keepNames) clearPendingNames(x.home, x.deployment, x.target.version);
+  x.step = 'record';
+  const rolledBack = holdTo(x);
+  put(x.record, `${JSON.stringify({ version: x.target.version, sha, at: x.now().toISOString(), caller: x.caller, ...(rolledBack ? { rolledBack } : {}) })}\n`, 0o644);
+  x.did.push(...retireLegacy({ home: x.home, run: x.run }));
+  if (rolledBack) x.did.push(`the hold: ${x.tag} stays activated until a release later than v${rolledBack}; a tick keeps it, an update to v${rolledBack} or later ends it`);
+}
+
+/** #953: the release a tag holds below, the newest one left: a second rollback keeps the first one's bar, a tag below it too (#1045 S1). @param {Pass} x @returns {string | null} */
+function holdTo(x) {
+  if (!x.tag) return null;
+  const was = readActivation(x.home, x.deployment)?.rolledBack;
+  const bar = [...(typeof was === 'string' ? [was] : []), ...(x.down && x.installed.version ? [x.installed.version] : [])].sort(compareVersions).at(-1);
+  return bar && compareVersions(String(x.target.version), bar) < 0 ? bar : null;
+}
+
+/** The health check's own hold, by its token, is the dispatcher's pause. @param {string} pauses @param {unknown} token */
+export function healthHeld(pauses, token) {
+  const p = readJson(path.join(pauses, PAUSED));
+  return typeof token === 'string' && isHealthHold(p) && p.token === token;
+}
+
+/** @param {string} pauses @param {string} sha */
+const heldUnknown = (pauses, sha) => {
+  /** @type {{ sha?: string, verdict?: string, token?: string | null } | null} */
+  const kept = readJson(path.join(pauses, HEALTH_FILE));
+  return kept?.sha === sha && kept.verdict === 'health_unknown' && healthHeld(pauses, kept.token);
+};
+
+/**
+ * #948: the activated release's own health check, from its worktree, once its record is written; null where it has none.
+ * A check that printed no verdict is unknown: it pauses nothing.
+ * @param {{ wt: string, run?: Run, env: NodeJS.ProcessEnv }} o @returns {Health & { lines: string[] } | null}
+ */
+export function checkHealth({ wt, run = runCommand, env }) {
+  const tool = path.join(wt, systemFolderOf(wt), HEALTH);
+  if (!fs.existsSync(tool)) return null;
+  /** @type {import('./update-trial.mjs').Ran} */
+  let r;
+  try {
+    r = run(process.execPath, [tool, '--worktree', wt], { cwd: wt, env: { ...env, RT_PRODUCT_ROOT: wt }, timeout: HEALTH_LIMIT_MS });
+  } catch (error) {
+    r = { status: null, stdout: '', stderr: messageOf(error) };
+  }
+  const out = lastJson(r);
+  const lines = r.stdout.trim().split('\n').slice(0, -1).filter(Boolean);
+  if (typeof out?.verdict !== 'string' || typeof out.line !== 'string') {
+    const line = `health: unknown, ${HEALTH} printed no verdict (${said(r)})`;
+    return { verdict: 'health_unknown', line, paused: null, lines: [...r.stdout.trim().split('\n').filter(Boolean), line] };
+  }
+  return { verdict: out.verdict, line: out.line, paused: out.paused ?? null, lines };
+}
+
+/**
+ * #950: each Claude account's plugin to the activated release's pin, once its record is written: a rollback restores each
+ * account's settings.json, never its marketplace and installations, so no rollback has a refresh to undo. Unkilled, as the
+ * machine step runs it; a failure is left.
+ * @param {Pass} x
+ */
+function refreshPlugin(x) {
+  // #953: a rollback's refresh is this controller's own, since an older release has none or never moves a plugin down.
+  const tool = path.join(x.down ? systemRoot() : path.join(x.wt, systemFolderOf(x.wt)), REFRESH);
+  const again = `node ${tool} --refresh${x.down ? ` --rollback --root ${x.wt}` : ''}`;
+  if (!fs.existsSync(tool)) return void (x.down && x.left.push(`the plugin's refresh: not run, ${tool} is not there; from a checkout of v${x.installed.version}: ${again}`));
+  const profile = rehearsalProfile(x.deployment, x.claude);
+  if (REHEARSAL.test(x.deployment ?? '') && !profile) return void x.lines.push(`the plugin's refresh: not run, ${x.deployment} is a rehearsal deployment and this activation runs outside its isolated profile, so no account of this machine follows its pin (#1033)`);
+  // #1041: the controller's own tool loads only under the root that holds it, never the dispatcher's worktree.
+  const r = x.run(process.execPath, [tool, '--refresh', ...(x.down ? ['--rollback'] : []), '--root', x.wt, ...(profile ? ['--config-dir', profile] : [])], { cwd: x.wt, env: { ...x.claude, RT_PRODUCT_ROOT: x.down ? productRoot() : x.wt }, ...REFRESH_UNKILLED });
+  const line = firstLine(r.stdout.trim().split('\n').at(-1) || r.stderr) || `exit ${r.status}`;
+  x.lines.push(line);
+  if (r.status === 0) x.did.push(line);
+  else x.left.push(`${line}: ${again}, once it is fixed`);
+}
+
+/** @param {Pass} x */
+function dropCandidate(x) {
+  if (fs.existsSync(x.cand)) x.git(x.wt, ['worktree', 'remove', '--force', x.cand]);
+  for (const dir of [x.cand, x.stage].filter(Boolean)) fs.rmSync(dir, { recursive: true, force: true });
+}
+
+/** @param {Pass} x */
+const reinstall = (x) =>
+  INSTALLERS.flatMap(([script, flag, claude]) => {
+    const file = path.join(x.wt, x.here, script);
+    if (!fs.existsSync(file)) return [];
+    const r = x.run(process.execPath, [file, flag, '--held'], { cwd: x.wt, env: { ...(claude ? x.claude : x.env), RT_PRODUCT_ROOT: x.wt } });
+    const last = firstLine(String(r.stdout || r.stderr).trim().split('\n').at(-1) ?? '');
+    return [`${r.status === 0 ? 'laid again' : 'NOT laid again'} by ${path.join(x.here, script)} ${flag}: ${last || `exit ${r.status}`}`];
+  });
+
+/** @param {Pass} x @returns {string[]} */
+function rollback(x) {
+  /** @type {string[]} */
+  const lines = [];
+  if (x.switched) {
+    const back = x.git(x.wt, ['checkout', '-q', '--detach', x.head]);
+    lines.push(back.status === 0 ? `the dispatcher's worktree is back at ${x.head.slice(0, 8)}` : `the dispatcher's worktree is NOT back at ${x.head.slice(0, 8)} (${firstLine(back.stderr)}): git -C ${x.wt} checkout --detach ${x.head}`);
+  }
+  // Before the install the pending names and a rollback's restored settings are all this run wrote: any other change is someone else's.
+  const pending = path.join(x.state, PENDING_NAMES);
+  const was = x.installing ? hubRecord(x.home) : null;
+  const r = restore(x.installing ? x.saved : x.saved.filter((s) => s.file === pending || x.restored.includes(s.file)));
+  if (r.put.length) lines.push(`put back as they were: ${r.put.join(', ')}`);
+  if (x.installing) lines.push(...hubBack(x, r.put, was));
+  return [...lines, ...r.failed, ...(x.installing ? reinstall(x) : [])];
+}
+
+/**
+ * #2011: the hub's units as they were once its files are, and the hub started by hand that this install's machine step stopped,
+ * which its record names, started again.
+ * @param {Pass} x @param {string[]} put @param {import('./machine.mjs').HubRecord | null} was the record before the files went back
+ */
+function hubBack(x, put, was) {
+  const hub = hubFiles({ home: x.home });
+  if (!put.some((f) => hub.includes(f))) return [];
+  const lines = restoreHubUnits({ home: x.home, units: x.hub, run: x.run });
+  if (was?.detached && hubRecord(x.home)?.at !== was.at) lines.push(relaunchHub({ home: x.home, run: x.run, hub: was.detached }));
+  return lines.map((l) => `the hub: ${l}`);
+}
+
+/** @param {Pass} x @param {string} why @returns {Activation} */
+function failed(x, why) {
+  x.lines.push(...rollback(x));
+  const at = x.now().toISOString();
+  const was = readActivation(x.home, x.deployment);
+  const good = goodOf(was) ?? baseline(x, at);
+  try {
+    put(x.record, `${JSON.stringify({ ...good, ...(typeof was?.rolledBack === 'string' ? { rolledBack: was.rolledBack } : {}), failed: { ...x.target, step: x.step, why, at } })}\n`, 0o644);
+  } catch (error) {
+    x.lines.push(`the record is not written (${messageOf(error)})`);
+  }
+  x.lines.push(`activation: FAILED at ${STEPS[x.step]} (${why}); ${shown(x.installed)} stays installed`);
+  return x.end({ code: 1, state: 'failed', step: x.step, why, version: x.target.version, sha: x.target.sha, from: x.installed, did: x.did, left: x.left });
+}
+
+if (isMain(import.meta.url)) {
+  const argv = process.argv.slice(2);
+  // dispatch.sh's name, empty for the first deployment: a line the installed loader refuses never stops the activation (#934).
+  const named = argv.length === 3 && argv[0] === '--tick' && argv[1] === '--deployment' ? { deployment: argv[2] || null } : null;
+  const tagged = argv.length === 3 && argv[0] === '--check' && argv[1] === '--tag' && TAG.test(argv[2]) ? { tag: argv[2] } : null;
+  /** @type {Caller | null} */
+  const caller = argv.length !== 1 && !named && !tagged ? null : argv[0] === '--tick' ? 'tick' : argv[0] === '--check' ? 'check' : null;
+  if (!caller) {
+    console.error(`usage: ${USAGE}`);
+    process.exit(2);
+  }
+  /** @type {Activation} */
+  let r;
+  try {
+    r = activate({ caller, inTick: caller === 'tick', ...named, ...tagged });
+  } catch (error) {
+    r = { code: 1, state: 'failed', caller, why: messageOf(error), did: [], left: [], lines: [`activation: FAILED (${messageOf(error)}); nothing was changed`] };
+  }
+  for (const line of r.lines) console.log(line);
+  console.log(JSON.stringify({ ok: r.code === 0, state: r.state, caller, version: r.version ?? null, sha: r.sha ?? null, step: r.step ?? null, why: r.why ?? null, health: r.health?.verdict ?? null, left: r.left }));
+  process.exitCode = r.code;
+}

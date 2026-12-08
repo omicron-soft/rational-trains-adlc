@@ -1,0 +1,20 @@
+{
+  "name": "acme-monorepo",
+  "private": true,
+  "packageManager": "pnpm@10.33.0",
+  "scripts": {
+    "test:reviewer": "node --test --import ./rational-trains/lib/test-names.mjs 'rational-trains/cloud-reviewer/test/*.test.mjs'",
+    "test:ci": "node --test --import ./rational-trains/lib/test-names.mjs 'rational-trains/ci/test/*.test.mjs'",
+    "test:qa": "node --test --import ./rational-trains/lib/test-names.mjs 'tools/qa/test/*.test.mjs'",
+    "test:services": "node --test 'services/*/test/*.test.mjs' && pnpm run test:mcp",
+    "test:mcp": "pnpm --filter @acme/mcp test",
+    "test:cloud": "rational-trains/ci/cloud-test.sh",
+    "test:cloud:coverage": "rational-trains/ci/cloud-test.sh --coverage",
+    "typecheck": "pnpm --filter @acme/app typecheck",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "prettier": "^3.9.10"
+  }
+}

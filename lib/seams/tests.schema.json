@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "tests.schema.json",
+  "title": "The tests seam: a command, its lanes and the result it reports (#454; the command and lanes are #458, the JUnit profile #459)",
+  "$defs": {
+    "report": {
+      "type": "object",
+      "required": ["format"],
+      "additionalProperties": false,
+      "properties": {
+        "format": { "description": "none: the verdict is the command's exit alone, and a lane counts no test.", "enum": ["junit-xml", "vitest-json", "none"] },
+        "path": { "description": "junit-xml: the report's path or glob, from the lane's folder.", "$ref": "envelope.schema.json#/$defs/relative" },
+        "dialect": { "description": "junit-xml: how the reports name a case's file and its retries (#459).", "enum": ["pytest", "gradle", "jest-junit"] },
+        "inventory": { "description": "junit-xml: a file of <path>::<id> lines that maps a case with no file attribute to its file.", "$ref": "envelope.schema.json#/$defs/relative" }
+      }
+    },
+    "lane": {
+      "type": "object",
+      "required": ["name", "command"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "$ref": "envelope.schema.json#/$defs/name" },
+        "command": { "$ref": "envelope.schema.json#/$defs/text" },
+        "report": { "$ref": "#/$defs/report" }
+      }
+    },
+    "lanes": { "description": "The lanes file RT_TEST_LANES names (#458).", "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/lane" } },
+    "ci": {
+      "description": "The file RT_TEST_SOURCE=ci:<file>.json names (#1193): the product's own CI as its test source, read as one commit's statuses; passed only when every check named here completed with success on that commit.",
+      "type": "object",
+      "required": ["checks"],
+      "additionalProperties": false,
+      "properties": {
+        "checks": { "description": "The required checks by name: a status's context or a check run's name, each once.", "type": "array", "minItems": 1, "items": { "$ref": "envelope.schema.json#/$defs/text" } },
+        "timeoutMinutes": { "description": "How long a check still pending or not yet reported is waited for, then read missing, never passed; unset: 30.", "type": "integer", "minimum": 1 },
+        "host": { "description": "Whose commit-status API is read; unset: github.", "enum": ["github"] }
+      }
+    },
+    "count": { "type": "integer", "minimum": 0 },
+    "declaration": {
+      "type": "object",
+      "required": ["command", "report"],
+      "additionalProperties": false,
+      "properties": {
+        "command": { "$ref": "envelope.schema.json#/$defs/text" },
+        "report": { "$ref": "#/$defs/report" },
+        "select": { "description": "Prints the tests a change reaches, or full.", "$ref": "envelope.schema.json#/$defs/text" },
+        "inventory": { "description": "Prints every test's identity.", "$ref": "envelope.schema.json#/$defs/text" },
+        "lanes": { "$ref": "#/$defs/lanes" },
+        "ci": { "$ref": "#/$defs/ci" }
+      }
+    },
+    "result": {
+      "type": "object",
+      "required": ["exit", "format", "selection"],
+      "additionalProperties": false,
+      "properties": {
+        "exit": { "type": "integer" },
+        "format": { "enum": ["junit-xml", "vitest-json", "none"] },
+        "selection": {
+          "description": "A selection that cannot be made is full, with its reason.",
+          "type": "object",
+          "required": ["mode"],
+          "additionalProperties": false,
+          "properties": { "mode": { "enum": ["full", "affected"] }, "reason": { "$ref": "envelope.schema.json#/$defs/text" } }
+        },
+        "totals": {
+          "description": "Absent with the format none: an exit-only verdict counts no test.",
+          "type": "object",
+          "required": ["tests", "passed", "failed", "skipped"],
+          "additionalProperties": false,
+          "properties": {
+            "tests": { "$ref": "#/$defs/count" },
+            "passed": { "$ref": "#/$defs/count" },
+            "failed": { "$ref": "#/$defs/count" },
+            "skipped": { "$ref": "#/$defs/count" }
+          }
+        }
+      }
+    }
+  }
+}

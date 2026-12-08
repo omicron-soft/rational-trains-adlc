@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "paths.schema.json",
+  "title": "The product's path classes and comment syntax, .rational/paths.json at its root (#475): it extends the factory's tables, never replaces them",
+  "description": "Each pattern is a JavaScript regular expression (the u flag), matched against a path from the repository's root. The reviewers' diff reads the file at the review's base commit, so a PR cannot hide its own code; the line counts read the working tree. lib/product-paths.mjs reads it.",
+  "$defs": {
+    "patterns": { "type": "array", "items": { "$ref": "envelope.schema.json#/$defs/text" } },
+    "comment": {
+      "description": "A comment syntax: the files it holds for, and what a comment line starts with once trimmed. The product's entries are tried before the factory's.",
+      "type": "object",
+      "required": ["files", "start"],
+      "additionalProperties": false,
+      "properties": { "files": { "$ref": "envelope.schema.json#/$defs/text" }, "start": { "$ref": "envelope.schema.json#/$defs/text" } }
+    },
+    "paths": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "generated": { "description": "Written by a tool (code generators, snapshots, fixtures): named to the reviewers, never shown.", "$ref": "#/$defs/patterns" },
+        "test": { "description": "Tests: shown to the reviewers after the source, so over the budget a test is named, never the code it tests.", "$ref": "#/$defs/patterns" },
+        "lockfile": { "description": "Lock files and the manifests the release writes: named, never shown.", "$ref": "#/$defs/patterns" },
+        "docs": { "description": "Prose and copy: named, never shown.", "$ref": "#/$defs/patterns" },
+        "binary": { "description": "Images, fonts, archives: named, never shown.", "$ref": "#/$defs/patterns" },
+        "ui": { "description": "What a person sees (#1508): source, shown to the reviewers as any source is. A car whose changed files match it merges only with a proof on its head, or on an earlier head with no UI change since (a car_proofs row, or an e2e_runs row whose flows passed); read at the merge base, so a branch cannot drop its own paths. The factory names none.", "$ref": "#/$defs/patterns" },
+        "comments": { "type": "array", "items": { "$ref": "#/$defs/comment" } }
+      }
+    }
+  }
+}

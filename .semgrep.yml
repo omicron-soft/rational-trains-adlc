@@ -1,0 +1,30 @@
+# ci/static/semgrep.mjs reads this file (not a file of Semgrep rules): docs/designs/static-analysis/semgrep.md, #888.
+run:
+  - javascript/lang/security
+  - typescript/lang/security
+  - javascript/node-crypto/security
+  - generic/secrets/security
+  - generic/secrets/gitleaks/openai-api-key.yaml
+  - generic/secrets/gitleaks/cloudflare-api-key.yaml
+  - generic/secrets/gitleaks/cloudflare-global-api-key.yaml
+  - generic/secrets/gitleaks/cloudflare-origin-ca-key.yaml
+  - generic/secrets/gitleaks/gcp-api-key.yaml
+  - generic/secrets/gitleaks/github-pat.yaml
+  - generic/secrets/gitleaks/github-fine-grained-pat.yaml
+targets:
+  - ci
+  - cloud-reviewer
+  - hooks
+  - lib
+  - market
+  - move
+  - quality
+  - report
+  - train
+  - types
+off:
+  javascript.lang.security.audit.detect-non-literal-fs-filename: "Time: the slowest rule of #672's measurement, whose scope held the system's script folders, with 0 findings. It follows a function's argument into fs, which is what the factory's scripts are for, and nothing here serves files to a caller."
+  javascript.lang.security.audit.detect-non-literal-require: "Time: an eighth of #672's matching time, with 0 findings. It looks for require(variable), and the factory's code is ES modules whose few require() calls name literals."
+  javascript.lang.security.audit.path-traversal.path-join-resolve-traversal: "Time: a tenth of #672's matching time, with 0 findings. It follows a function's argument into path.join and path.resolve, the same case as detect-non-literal-fs-filename."
+  javascript.lang.security.audit.unsafe-formatstring: "Time: 6% of #672's matching time, with 0 findings. It is about a forged log line (a variable in console.log's format string), and its severity is INFO."
+  javascript.lang.security.audit.unknown-value-with-script-tag: "Time: more than a third of the code rules' matching time once the four above were off (#672), with 0 findings. No JavaScript of the factory builds a script tag."

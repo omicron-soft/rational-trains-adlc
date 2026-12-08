@@ -1,0 +1,13 @@
+{
+  "contract": 1,
+  "kind": "declaration",
+  "seam": "doctor",
+  "adapter": { "id": "pnpm", "version": "1" },
+  "invoke": { "profile": "command", "argv": ["node", "./present.mjs", "--command", "pnpm"] },
+  "enforcement": "enforce",
+  "spec": {
+    "label": "pnpm installed",
+    "required": true,
+    "fix": "corepack enable pnpm (or npm install -g pnpm)"
+  }
+}

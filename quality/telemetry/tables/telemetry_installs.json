@@ -1,0 +1,7 @@
+[
+  { "name": "token_hash", "type": "STRING", "mode": "REQUIRED", "description": "The SHA-256 of a token the receiver made, in hex; the token itself is never stored." },
+  { "name": "day", "type": "DATE", "mode": "REQUIRED", "description": "The UTC day of the registration, or of the revocation." },
+  { "name": "revoked", "type": "BOOLEAN", "mode": "REQUIRED", "description": "A revocation's row; any such row refuses the token for good." },
+  { "name": "rt_version", "type": "STRING", "mode": "NULLABLE", "description": "The system's version the installation registered with; NULL on a revocation." },
+  { "name": "os", "type": "STRING", "mode": "NULLABLE", "description": "linux, darwin or other, as registered; NULL on a revocation." }
+]

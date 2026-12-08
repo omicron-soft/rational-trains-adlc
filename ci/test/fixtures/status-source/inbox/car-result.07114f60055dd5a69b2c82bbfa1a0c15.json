@@ -1,0 +1,45 @@
+{
+  "v": 1,
+  "kind": "car-result",
+  "repo": "example-owner/example-repo",
+  "subject": {
+    "car": 902,
+    "pr": 1902,
+    "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "hand_back": "886a190d070c"
+  },
+  "event_id": "car-result:example-owner/example-repo:car=902:hand_back=886a190d070c:head=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:pr=1902",
+  "produced_at": "2026-11-10T11:00:00.000Z",
+  "producer": "car-result.mjs",
+  "rt_version": "0.7.22",
+  "rows": {
+    "car_events": [
+      {
+        "event_id": "1902:handed_back:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:886a190d070c",
+        "recorded_at": "2026-11-10T11:00:00.000Z",
+        "source": "car-result",
+        "ts": "2026-11-10T11:00:00.000Z",
+        "stage": "handed_back",
+        "pr": 1902,
+        "branch": null,
+        "reviewer": null,
+        "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "detail": "blocked: a command refused",
+        "link": "https://github.com/example-owner/example-repo/pull/1902"
+      },
+      {
+        "event_id": "1902:handed_back:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:886a190d070c:refused:1",
+        "recorded_at": "2026-11-10T11:00:00.000Z",
+        "source": "car-result",
+        "ts": "2026-11-10T11:00:00.000Z",
+        "stage": "handed_back",
+        "pr": 1902,
+        "branch": null,
+        "reviewer": null,
+        "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "detail": "git push --force",
+        "link": null
+      }
+    ]
+  }
+}

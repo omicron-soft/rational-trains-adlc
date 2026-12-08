@@ -1,0 +1,60 @@
+{
+  "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "originalUriBaseIds": { "%SRCROOT%": { "uri": "file:///home/dev/shop/" } },
+      "results": [
+        {
+          "level": "warning",
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "src/main/kotlin/shop/Cart.kt", "uriBaseId": "%SRCROOT%" }, "region": { "startColumn": 24, "startLine": 17 } } }],
+          "message": { "text": "This expression contains a magic number. Consider defining it to a well named constant." },
+          "ruleId": "detekt.style.MagicNumber"
+        },
+        {
+          "level": "warning",
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "src/main/kotlin/shop/Cart.kt", "uriBaseId": "%SRCROOT%" }, "region": { "startColumn": 31, "startLine": 31 } } }],
+          "message": { "text": "This expression contains a magic number. Consider defining it to a well named constant." },
+          "ruleId": "detekt.style.MagicNumber"
+        },
+        {
+          "level": "warning",
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "src/main/kotlin/shop/Cart.kt", "uriBaseId": "%SRCROOT%" }, "region": { "startColumn": 1, "startLine": 5 } } }],
+          "message": { "text": "Line detected, which is longer than the defined maximum line length in the code style." },
+          "ruleId": "detekt.style.MaxLineLength"
+        },
+        {
+          "level": "error",
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "src/main/kotlin/shop/Order.kt", "uriBaseId": "%SRCROOT%" }, "region": { "startColumn": 18, "startLine": 9 } } }],
+          "message": { "text": "Calling it on a nullable type with !! is unsafe." },
+          "ruleId": "detekt.potential-bugs.UnsafeCallOnNullableType"
+        },
+        {
+          "level": "warning",
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "src/main/kotlin/shop/Order.kt", "uriBaseId": "%SRCROOT%" }, "region": { "startColumn": 9, "startLine": 40 } } }],
+          "message": { "text": "The function place is too long (74). The maximum length is 60." },
+          "ruleId": "detekt.complexity.LongMethod"
+        }
+      ],
+      "tool": {
+        "driver": {
+          "downloadUri": "https://github.com/detekt/detekt/releases/download/v1.23.7/detekt",
+          "fullName": "detekt",
+          "guid": "022ca8c2-f6a2-4c95-b107-bb72c43263f3",
+          "informationUri": "https://detekt.dev",
+          "language": "en",
+          "name": "detekt",
+          "organization": "detekt",
+          "rules": [
+            { "helpUri": "https://detekt.dev/complexity.html#longmethod", "id": "detekt.complexity.LongMethod", "name": "LongMethod", "shortDescription": { "text": "One method should have one responsibility." } },
+            { "helpUri": "https://detekt.dev/potential-bugs.html#unsafecallonnullabletype", "id": "detekt.potential-bugs.UnsafeCallOnNullableType", "name": "UnsafeCallOnNullableType", "shortDescription": { "text": "Unsafe calls on nullable types detected." } },
+            { "helpUri": "https://detekt.dev/style.html#magicnumber", "id": "detekt.style.MagicNumber", "name": "MagicNumber", "shortDescription": { "text": "Report magic numbers." } },
+            { "helpUri": "https://detekt.dev/style.html#maxlinelength", "id": "detekt.style.MaxLineLength", "name": "MaxLineLength", "shortDescription": { "text": "Line detected, which is longer than the defined maximum line length in the code style." } }
+          ],
+          "semanticVersion": "1.23.7",
+          "version": "1.23.7"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,1 @@
+The plan (#1070): the dispatcher checked it against origin/main at {{base}}, and its start comment on #{{n}} says what went stale; cut the train branch from exactly that commit, and resolve what the comment lists before the first car.

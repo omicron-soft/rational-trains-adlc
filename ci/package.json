@@ -1,0 +1,16 @@
+{
+  "name": "rational-trains-ci",
+  "private": true,
+  "description": "The cloud test runner: the suite, the end-to-end flows, the mobile sweep and the static-analysis ratchet, run in Cloud Build. Outside the pnpm workspace; it installs nothing. See ../README.md, and the product's Working in the repo page (#948, #950, #1612).",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "rt-cloud-test": "./cloud-test.sh",
+    "rt-cloud-e2e": "./cloud-e2e.sh",
+    "rt-cloud-sweep": "./cloud-sweep.sh",
+    "rt-ratchet": "./static/ratchet.mjs",
+    "rt-survey": "./survey.mjs"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "tool": "osv",
+  "mode": "enforce",
+  "note": "The factory's own first baseline (#878), from its car's cloud run, approved by the owner's go on #889 (D3); the first product's numbers, read here from ci/static/baseline/ until then, are gone. OSV-Scanner over package-lock.json: critical, high, unrated and invalid-suppression are held at 0 by not being here. docs/designs/static-analysis/osv.md has the rules.",
+  "rules": {},
+  "reportOnly": {
+    "low": "the ratchet holds critical and high (#676); a low vulnerability is counted and shown",
+    "medium": "the ratchet holds critical and high (#676); a medium vulnerability is counted and shown",
+    "stale-suppression": "an entry of osv-scanner.toml that suppresses nothing; when its date has passed, its finding counts again under its severity, and that is what fails the run",
+    "unchecked-import": "an import the OSV database has no records for (a jsr: package, a GitHub repository, a URL of another host): listed so that its silence is not read as clean"
+  }
+}

@@ -1,0 +1,427 @@
+#!/usr/bin/env node
+// @ts-check
+//   node rational-trains/train/update-trial.mjs --to v<version> [--source <owner/repo>] [--keep]
+// Lays a release in a fresh worktree of origin/main (at the system's own root, a worktree of the release's tag), then the settings check (a newly red item alone blocks), the new
+// copy's machine step as a dry run (#947) and the smoke; the worktree and its branch are discarded unless --keep. 0 passed, 1 a step failed, 2 usage or refused by the refresh.
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { parseArgs } from 'node:util';
+
+import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { SYSTEM_DIR } from '../ci/copy-integrity.mjs';
+import { compareVersions, fetchRelease, FLOOR, refresh, Refused, SOURCE, TAG } from '../ci/copy-refresh.mjs';
+import { FAILED_MARK, systemFolderOf } from '../ci/system-smoke.mjs';
+import { deploymentOf, named } from '../lib/files.mjs';
+import { runtimeVerdict } from '../lib/runtime.mjs';
+import { ENV_FILE, localFilesOf, machinePath, ownVersion, primaryCheckout, PRODUCT_FILE, readIfThere, REGISTRY } from '../lib/settings.mjs';
+import { productRoot } from '../lib/system-root.mjs';
+import { migrateText, NAME_BRIDGE, nameIn, nameOut } from '../lib/update-migrations.mjs';
+import { quote } from './command-result.mjs';
+import { COPY_VERSION } from './copy-offer.mjs';
+import { VERSIONS_ITEM } from './setup/plugin-settings.mjs';
+import { ownRepository } from './update-changes.mjs';
+
+const USAGE = 'node rational-trains/train/update-trial.mjs --to v<version> [--source <owner/repo>] [--keep]';
+const TRIAL_FOLDER = 'rational-trains-update';
+const CHECK = 'train/deployment.mjs';
+const SMOKE = 'ci/system-smoke.mjs';
+export const MIGRATE = 'train/update-migrate.mjs';
+const SKILLS = 'lib/skills.mjs';
+/** The folder the new copy's loader reads in place of ~/.config/rt-train/ (lib/settings.mjs). */
+export const LOCAL_SETTINGS = 'RT_LOCAL_SETTINGS_DIR';
+export const TIMEOUT_MS = 300_000;
+export const CHECK_DIED = 'the deployment check runs';
+const STACK = /^\s+at .+:\d+:\d+\)?$/m;
+const OUT_OF_STEP = /^\d+ things? out of step$/;
+const MARK_LINE = new RegExp(`^\\s*${FAILED_MARK} (.+?)(?:: (.*))?$`);
+export const STEPS = Object.freeze({ worktree: 'the trial worktree', refresh: 'laying the release (step 3)', skills: 'the skills sync (step 3)', migrate: 'the settings migration (step 3)', settings: 'the settings check (step 4)', machine: 'the machine step, dry (step 4)', smoke: 'the smoke (step 5)' });
+
+/**
+ * @typedef {{ status: number | null, stdout: string, stderr: string }} Ran
+ * @typedef {(cmd: string, args: string[], options?: { cwd?: string, env?: NodeJS.ProcessEnv, timeout?: number }) => Ran} Run
+ * @typedef {Map<string, string>} Marks
+ * @typedef {{ label: string, note: string }} Mark
+ * @typedef {keyof typeof STEPS} Step
+ * @typedef {{ files: string[], localDir: string | null }} Migrated the tracked files the migration changed, and its copy of ~/.config/rt-train/
+ * @typedef {{ ok: boolean, lines: string[], why?: string }} DryMachine
+ */
+
+/** @type {Run} */
+export const runCommand = (cmd, args, { cwd, env, timeout = TIMEOUT_MS } = {}) => {
+  const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', timeout, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, ...env, GIT_DIR: undefined, GIT_WORK_TREE: undefined } });
+  return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr || String(r.error ?? '') };
+};
+
+/** @param {string} text */
+const firstLine = (text) => text.trim().split('\n')[0];
+/** @param {string} text @returns {any} its last line as JSON, undefined where that is none */
+const lastJson = (text) => {
+  try {
+    return JSON.parse(text.trim().split('\n').at(-1) ?? '');
+  } catch {
+    return undefined;
+  }
+};
+/** @param {string} text */
+const errorLine = (text) => text.split('\n').find((l) => /^\w*Error\b/.test(l)) ?? firstLine(text);
+/** @param {unknown} error */
+const messageOf = (error) => String(/** @type {Error} */ (error)?.message ?? error);
+/** @param {string} dir */
+const real = (dir) => (fs.existsSync(dir) ? fs.realpathSync(dir) : path.resolve(dir));
+/** @param {Run} run @param {string} repo @param {string[]} args */
+const git = (run, repo, args) => run('git', ['-C', repo, ...args]);
+
+/** The deployment's own trial folder; the first deployment's takes its checkout's name, which named() would refuse when dotted: #683 @param {string} primary @param {string | null} [deployment] */
+export const trialFolder = (primary, deployment = null) => (deployment == null ? `${TRIAL_FOLDER}-${path.basename(primary)}` : named(TRIAL_FOLDER, deployment));
+
+/** Every git command runs from the primary checkout, never from the trial it removes: #665 @param {{ repo: string, version: string, deployment?: string | null }} o */
+export function trialPlace({ repo, version, deployment = null }) {
+  const primary = primaryCheckout(repo) ?? repo;
+  const worktree = path.join(path.dirname(primary), trialFolder(primary, deployment));
+  const branch = `${SYSTEM_DIR}/v${version}`;
+  return { primary, worktree, branch, discard: discardCommands(primary, worktree, branch), was: deployment == null ? [path.join(path.dirname(primary), TRIAL_FOLDER)] : [] };
+}
+
+/** @param {string} primary @param {string} worktree @param {string} branch */
+export const discardCommands = (primary, worktree, branch) => [`git -C ${quote(primary)} worktree remove --force ${quote(worktree)}`, `git -C ${quote(primary)} branch -D ${quote(branch)}`];
+
+/** The trial folder of this repository, the one a 0.7.18 or older update left in the shared folder too: #683 @param {ReturnType<typeof trialPlace>} place @param {Run} [run] */
+export function trialOf(place, run = runCommand) {
+  const listed = git(run, place.primary, ['worktree', 'list', '--porcelain']).stdout.split('\n').filter((l) => l.startsWith('worktree ')).map((l) => real(l.slice('worktree '.length)));
+  return [place.worktree, ...place.was].find((w) => fs.existsSync(w) && listed.includes(fs.realpathSync(w))) ?? null;
+}
+
+/**
+ * The release's runtime verdict for this machine, read from its tree in a scratch folder: nothing of the product is touched.
+ * The tree is the one the refresh lays, its artifact checked first (#944).
+ * @param {{ tag: string, source: string, from?: string, gh?: import('../ci/copy-refresh.mjs').Gh }} o @returns {import('../lib/runtime.mjs').Verdict}
+ */
+export function releaseRuntime({ tag, source, from, gh }) {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'update-runtime-'));
+  try {
+    return runtimeVerdict({ tree: fetchRelease({ source, tag, dir: scratch, from, gh }).tree });
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+/**
+ * A fresh worktree of origin/main, or of the release tag `at` (#949), on its own branch; an earlier run's folder or branch is
+ * refused, never removed here. A local tag that differs from origin's fails the fetch, never moved.
+ * @param {{ repo: string, version: string, deployment?: string | null, run?: Run, at?: string }} o
+ */
+export function trialWorktree({ repo, version, deployment = null, run = runCommand, at }) {
+  const place = trialPlace({ repo, version, deployment });
+  const folder = fs.existsSync(place.worktree) ? place.worktree : trialOf(place, run);
+  const there = [folder && `the folder ${folder}`, git(run, repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${place.branch}`]).status === 0 && `the branch ${place.branch}`].filter(Boolean);
+  if (there.length) throw new Refused([`${there.join(' and ')} from an earlier trial: remove them, then run the trial again`, ...discardCommands(place.primary, folder ?? place.worktree, place.branch).map((c) => `  ${c}`)].join('\n'));
+  const [ref, base] = at ? [`refs/tags/${at}:refs/tags/${at}`, `refs/tags/${at}`] : ['+refs/heads/main:refs/remotes/origin/main', 'origin/main'];
+  for (const args of [['fetch', '-q', 'origin', ref], ['worktree', 'add', '-q', '-b', place.branch, place.worktree, base]]) {
+    const r = git(run, repo, args);
+    if (r.status !== 0) throw new Error(`git ${args.slice(0, 2).join(' ')} failed: ${firstLine(r.stderr)}`);
+  }
+  return place;
+}
+
+/**
+ * The check's ❌ items, label to note; null where the copy has no check. A check that dies is one ❌ of its own.
+ * Each checkout's own tool: its copy's in a product, the root's at the factory (#933).
+ * @param {string} root @param {Run} [run] @param {NodeJS.ProcessEnv} [env] @returns {Marks | null}
+ */
+export function checkMarks(root, run = runCommand, env = {}) {
+  const tool = path.join(root, systemFolderOf(root), CHECK);
+  if (!fs.existsSync(tool)) return null;
+  const r = run(process.execPath, [tool, '--check', '--root', root], { cwd: root, env: { ...env, RT_PRODUCT_ROOT: root } });
+  /** @type {Marks} */
+  const marks = new Map();
+  for (const m of r.stdout.split('\n').map((line) => MARK_LINE.exec(line))) if (m) marks.set(m[1], m[2] ?? '');
+  if (r.status !== 0 && (!(r.status === 1 && marks.size) || STACK.test(r.stderr))) marks.set(CHECK_DIED, `exit ${r.status}: ${firstLine(r.stderr)}`);
+  return marks;
+}
+
+/** An item's label without its issue citation, which a release may qualify or drop (#734). @param {string} label */
+const labelKey = (label) => label.replace(/ \((?:[\w.-]+\/[\w.-]+)?#\d+\)|, (?:[\w.-]+\/[\w.-]+)?#\d+(?=\))/g, '');
+
+/** @param {Mark} m */
+export const markLine = (m) => `${FAILED_MARK} ${m.label}${m.note ? `: ${m.note}` : ''}`;
+
+/** skewLine's words in lib/plugin-version.mjs */
+const SKEW = /^the plugin is (\d+(?:\.\d+){2}) and this product's copy (\d+(?:\.\d+){2}):/;
+/** @param {string} a @param {string} b */
+const newer = (a, b) => {
+  const [x, y] = [a, b].map((v) => v.split('.').map(Number));
+  return (x[0] - y[0] || x[1] - y[1] || x[2] - y[2]) > 0;
+};
+
+/** hookVerdict's label in train/deployment.mjs and its words in lib/session-hook-install.mjs, the older copy its one lack */
+const HOOK_ITEM = 'the session hook (the primary checkout follows main)';
+const HOOK_SKEW = /^not installed as it should be \(its copy is (\d+(?:\.\d+){2}), older than (\d+(?:\.\d+){2})\):/;
+
+/**
+ * #909: the copy just laid ahead of a user-scope plugin, which follows it only once the update merges; #936: the hook's copy,
+ * which the machine step lays; #953: a rollback's copy behind the plugin, which its machine step moves down.
+ * @param {Mark} m @param {boolean} down
+ */
+const followsCopy = (m, down) => {
+  const key = labelKey(m.label);
+  const skew = key === VERSIONS_ITEM ? SKEW.exec(m.note) : key === HOOK_ITEM && !down ? HOOK_SKEW.exec(m.note) : null;
+  return skew != null && (down ? newer(skew[1], skew[2]) : newer(skew[2], skew[1]));
+};
+
+/**
+ * Only an item ❌ after and not before blocks, the update's own plugin skew never; with `before` unknown every other ❌
+ * does, and a new check that dies always does. `down`: the new copy is a rollback's (#953).
+ * @param {Marks | null} before @param {Marks | null} after @param {{ down?: boolean }} [o]
+ * @returns {{ ok: boolean, blocking: Mark[], already: Mark[], skew: Mark[], lines: string[] }}
+ */
+export function settingsStep(before, after, { down = false } = {}) {
+  if (!after) return { ok: false, blocking: [], already: [], skew: [], lines: [`the new copy has no ${SYSTEM_DIR}/${CHECK}: its settings cannot be checked`] };
+  const marks = [...after].map(([label, note]) => ({ label, note }));
+  const red = new Set([...(before?.keys() ?? [])].map(labelKey));
+  const died = (/** @type {Mark} */ m) => m.label === CHECK_DIED;
+  const already = marks.filter((m) => !died(m) && red.has(labelKey(m.label)));
+  const skew = marks.filter((m) => !died(m) && !already.includes(m) && followsCopy(m, down));
+  const blocking = marks.filter((m) => !already.includes(m) && !skew.includes(m));
+  const lines = [
+    `the settings check: ${blocking.length} newly ${FAILED_MARK}, ${already.length} already ${FAILED_MARK}${skew.length ? `, the plugin ${down ? 'ahead of' : 'behind'} the new copy until the ${down ? 'rollback' : 'update'} merges` : ''}${before ? '' : ` (the old copy's check is unknown: every ${skew.length ? 'other ' : ''}one blocks)`}`,
+    ...blocking.map((m) => `  ${markLine(m)}`),
+    ...already.map((m) => `  already red, not blocking: ${markLine(m)}`),
+    ...skew.map((m) => `  the update's own skew, not blocking: ${markLine(m)}`),
+    ...(blocking.length ? ['add what each newly red line names to the product\'s files, then run the trial again'] : []),
+  ];
+  return { ok: !blocking.length, blocking, already, skew, lines };
+}
+
+/** @param {string} root @param {Run} [run] @param {NodeJS.ProcessEnv} [env] @returns {{ ok: boolean, lines: string[] }} */
+export function smokeStep(root, run = runCommand, env = {}) {
+  const r = run(process.execPath, [path.join(root, systemFolderOf(root), SMOKE), '--root', root], { cwd: root, env: { ...env, RT_PRODUCT_ROOT: root } });
+  const out = r.stdout.trim().split('\n');
+  if (r.status === 0) return { ok: true, lines: [out.at(-1) ?? 'system smoke: ok'] };
+  const failed = out.filter((l) => l.startsWith('FAILED'));
+  return { ok: false, lines: [...(failed.length ? failed : [`exit ${r.status}: ${firstLine(r.stderr)}`]), 'the new copy does not start: report it to the system\'s repository'] };
+}
+
+/**
+ * The new copy's own migration of the trial's settings (#561), and its machine step's dry run (#947), which a copy from before
+ * it has not; none where it has no update-migrate.mjs.
+ * @param {string} root @param {string} from @param {string} to @param {Run} [run] @param {NodeJS.ProcessEnv} [env]
+ * @returns {Migrated & { ok: boolean, lines: string[], machine: DryMachine | null, refused?: boolean }} refused: the target's range refuses `from` (#1982)
+ */
+export function migrateStep(root, from, to, run = runCommand, env = {}) {
+  const tool = path.join(root, systemFolderOf(root), MIGRATE);
+  if (!fs.existsSync(tool)) return { ok: true, files: [], localDir: null, lines: [], machine: null };
+  const r = run(process.execPath, [tool, '--settings', '--root', root, '--from', from, '--to', to], { cwd: root, env: { ...env, RT_PRODUCT_ROOT: root } });
+  const out = lastJson(r.stdout);
+  const machine = Array.isArray(out?.machine?.lines) && Array.isArray(out?.steps) ? out.machine : null;
+  if ((r.status === 0 && out?.ok === true) || machine) return { ok: true, files: out.files, localDir: out.localDir ?? null, lines: out.steps.map((/** @type {string} */ l) => `the settings migration: ${l}`), machine };
+  return { ok: false, files: [], localDir: null, lines: [`the settings migration: ${out?.why ?? `exit ${r.status}: ${firstLine(r.stderr || r.stdout)}`}`], machine: null, refused: out?.refused === true };
+}
+
+/**
+ * #1415 G1: RT_SYSTEM_NAME's `value` into `write`, the text of `read` (the env file a loader reads now), where no file of the
+ * local level sets one: an override and every other line stay. Null where nothing is written, or `read` is not there.
+ * @param {{ value: string | null, read: string, write: string, deployment: string | null, env: NodeJS.ProcessEnv }} o @returns {string | null}
+ */
+export function nameLocally({ value, read, write, deployment, env }) {
+  const text = value ? readIfThere(read) : null;
+  const dir = env[LOCAL_SETTINGS];
+  const local = localFilesOf(deployment).map((n) => (dir ? path.join(dir, n) : machinePath(env.HOME || os.homedir(), n)));
+  const next = text == null ? null : nameIn(text, read, local.map((file) => ({ file, text: readIfThere(file) ?? '' })), value);
+  if (next == null) return null;
+  fs.writeFileSync(write, next, { mode: 0o600 });
+  return `RT_SYSTEM_NAME=${value} into ${write}${write === read ? '' : `, read by the trial in place of ${read}`}, where the release's loader reads it`;
+}
+
+/**
+ * #1415 G1: a rollback below NAME_BRIDGE lays a loader that refuses RT_SYSTEM_NAME in the product file: its lines go from the
+ * trial's (the rollback's PR carries that), and its value, the product's on main, into the trial's own rational-trains.env.
+ * @param {{ worktree: string, repo: string, at: string | undefined, version: string, deployment: string | null, env: NodeJS.ProcessEnv }} o
+ *   at: the tag a root trial's worktree is, whose product file names nothing yet: the repository's names it
+ * @returns {{ files: string[], lines: string[] }}
+ */
+function nameDown({ worktree, repo, at, version, deployment, env }) {
+  if (compareVersions(version, NAME_BRIDGE) >= 0) return { files: [], lines: [] };
+  const conf = path.join(worktree, PRODUCT_FILE);
+  const text = readIfThere(conf) ?? '';
+  const out = nameOut(text, conf);
+  const value = at ? nameOut(readIfThere(path.join(repo, PRODUCT_FILE)) ?? '', PRODUCT_FILE).value : out.value;
+  const files = out.text === text ? [] : [PRODUCT_FILE];
+  if (files.length) fs.writeFileSync(conf, out.text);
+  const own = path.join(worktree, ENV_FILE);
+  const local = nameLocally({ value, read: fs.existsSync(own) ? own : path.join(primaryCheckout(worktree) ?? worktree, ENV_FILE), write: own, deployment, env });
+  const said = (/** @type {string} */ l) => `the rollback's bridge (${NAME_BRIDGE}): ${l}`;
+  return { files, lines: [...(files.length ? [said(`RT_SYSTEM_NAME out of ${PRODUCT_FILE}, whose line the release's loader refuses; the PR carries that`)] : []), ...(local ? [said(local)] : [])] };
+}
+
+/**
+ * #2073: a rollback's product file without each line of a setting this release reads and the release laid does not know, or
+ * with the name it knew where this release renamed it (the entry's `was`). That release's project loader refuses such a line
+ * for a named deployment whose RT_DEPLOYMENT is not in the environment (0.7.47's reads no rational-trains.env, so no pending
+ * name), and on every checkout that pulls main. The PR carries that.
+ * @param {{ worktree: string, at: string | undefined, version: string, old: string, run: Run, env: NodeJS.ProcessEnv }} o `old`: the
+ *   copy on origin/main before the lay, never an open range's start (#2073 C1)
+ * @returns {{ files: string[], lines: string[] }}
+ */
+function newerOut({ worktree, at, version, old, run, env }) {
+  if (at || compareVersions(version, old) >= 0) return { files: [], lines: [] };
+  const said = (/** @type {string} */ l) => `the rollback's product file: ${l}`;
+  const r = run(process.execPath, [path.join(worktree, systemFolderOf(worktree), 'lib/settings.mjs'), '--names'], { cwd: worktree, env: { ...env, RT_PRODUCT_ROOT: worktree } });
+  const target = lastJson(r.stdout);
+  if (!Array.isArray(target?.names) || !Array.isArray(target?.was)) return { files: [], lines: [said(`kept as main has it, ${version}'s names not read (exit ${r.status}: ${firstLine(r.stderr || r.stdout)})`)] };
+  const known = new Set([...target.names, ...target.was]);
+  const newer = REGISTRY.filter((e) => !known.has(e.variable)).map((e) => ({ name: e.variable, was: e.was && known.has(e.was) ? String(e.was) : null }));
+  const conf = path.join(worktree, PRODUCT_FILE);
+  const text = readIfThere(conf) ?? '';
+  const renamed = newer.flatMap((e) => (e.was ? [/** @type {[string, string]} */ ([e.name, e.was])] : []));
+  let m;
+  try {
+    m = migrateText(text, conf, { renamed, removed: newer.filter((e) => !e.was).map((e) => e.name) });
+  } catch (error) {
+    return { files: [], lines: [said(`kept as main has it: ${messageOf(error)}`)] };
+  }
+  if (!m.changed.length) return { files: [], lines: [] };
+  fs.writeFileSync(conf, m.text);
+  return { files: [PRODUCT_FILE], lines: [...m.changed.map(said), said(`those are ${old}'s settings, which ${version}'s loader refuses; the PR carries the file, and an update back to ${old} writes them again where its migration wrote them (one set by hand is yours to set again)`)] };
+}
+
+/** @param {DryMachine | null} m @returns {{ ok: boolean, lines: string[] }} */
+function dryStep(m) {
+  const said = (/** @type {string} */ l) => `the machine step, dry: ${l}`;
+  if (!m) return { ok: true, lines: [said('skipped: the new copy has no dry machine step')] };
+  const lines = m.lines.map(said);
+  return m.ok ? { ok: true, lines } : { ok: false, lines: [...lines, said(`FAILED: ${m.why ?? 'no reason given'}`), 'the install after the merge would stop there: fix what it names, then run the update again'] };
+}
+
+/**
+ * The new copy's skills into .claude/skills/, as setup lays them (#755); none where the copy has no lib/skills.mjs.
+ * #824: out-of-step notes (a product's own skill) pass; a sync that dies before its summary line fails the trial.
+ * @param {string} root @param {Run} [run] @param {NodeJS.ProcessEnv} [env] @returns {{ ok: boolean, files: string[], lines: string[] }}
+ */
+export function skillsStep(root, run = runCommand, env = {}) {
+  const tool = path.join(root, SYSTEM_DIR, SKILLS);
+  if (!fs.existsSync(tool)) return { ok: true, files: [], lines: [] };
+  const r = run(process.execPath, [tool, '--sync', root], { cwd: root, env: { ...env, RT_PRODUCT_ROOT: root } });
+  const out = r.stdout.trim().split('\n').map((l) => l.trim()).filter(Boolean);
+  const files = out.flatMap((l) => /^(?:wrote|removed) (\S+)$/.exec(l)?.[1] ?? []);
+  const synced = files.length ? [`the skills: ${files.length} cop${files.length === 1 ? 'y' : 'ies'} synced to the new copy (${files.join(', ')})`] : [];
+  if (r.status === 0) return { ok: true, files, lines: synced };
+  if (OUT_OF_STEP.test(out.at(-1) ?? '')) return { ok: true, files, lines: [...synced, ...out.filter((l) => !/^(?:wrote|removed) /.test(l)).map((l) => `the skills (a note): ${l}`)] };
+  return { ok: false, files: [], lines: [`the skills sync: exit ${r.status}: ${errorLine(r.stderr) || out.at(-1) || 'no output'}`] };
+}
+
+/**
+ * Where a trial starts: origin/main, its copy's version and its own check; at the system's own root (#949) the release tag,
+ * this checkout's version and check. @param {string} repo @param {string} worktree @param {string} tag
+ * @returns {{ at: string | undefined, version: string, checked: string }}
+ */
+const startOf = (repo, worktree, tag) => (ownRepository(repo) ? { at: tag, version: path.join(repo, 'VERSION'), checked: repo } : { at: undefined, version: path.join(worktree, COPY_VERSION), checked: worktree });
+
+/**
+ * A product's trial lays the release as its copy, then syncs its skills (#755).
+ * @param {{ worktree: string, tag: string, source?: string, from?: string, gh?: import('../ci/copy-refresh.mjs').Gh, run: Run, env: NodeJS.ProcessEnv, lines: string[] }} o
+ * @returns {{ refreshed: ReturnType<typeof refresh> | null, skills: string[], step: Step | null, more: string[], refused?: boolean }}
+ */
+function layCopy({ worktree, tag, source, from, gh, run, env, lines }) {
+  let refreshed;
+  try {
+    refreshed = refresh({ root: worktree, tag, source, from, gh, log: (line) => lines.push(line) });
+  } catch (error) {
+    return { refreshed: null, skills: [], step: 'refresh', more: [messageOf(error)], refused: error instanceof Refused };
+  }
+  const synced = skillsStep(worktree, run, env);
+  lines.push(...synced.lines);
+  return { refreshed, skills: synced.files, step: synced.ok ? null : 'skills', more: [] };
+}
+
+/**
+ * The trial: nothing committed or pushed, nothing touched outside its worktree and branch. At the system's own root (#949) its
+ * worktree is the release tag itself, checked against this checkout: no copy is laid and no skill synced.
+ * @param {{ repo: string, tag: string, source?: string, from?: string, gh?: import('../ci/copy-refresh.mjs').Gh, since?: string, deployment?: string | null, run?: Run, env?: NodeJS.ProcessEnv }} o
+ *   `since`: the version the update migrates from, else the copy on origin/main (this checkout's own VERSION at the root)
+ * @returns {{ ok: boolean, step: Step | null, worktree: string, branch: string, refreshed: ReturnType<typeof refresh> | null, migrated: Migrated, skills: string[], lines: string[], discard: string[], refused?: boolean }}
+ */
+export function trial({ repo, tag, source, from, gh, since, deployment = null, run = runCommand, env = {} }) {
+  const version = TAG.exec(tag)?.[1];
+  if (!version) throw new Refused(`--to takes a release tag of the system, v<major>.<minor>.<patch>: ${JSON.stringify(tag)}`);
+  const { worktree, branch, discard } = trialPlace({ repo, version, deployment });
+  const start = startOf(repo, worktree, tag);
+  /** @type {string[]} */
+  const lines = [];
+  /** @type {ReturnType<typeof refresh> | null} */
+  let refreshed = null;
+  /** @type {Migrated} */
+  let migrated = { files: [], localDir: null };
+  /** @type {string[]} */
+  let skills = [];
+  /** @param {Step | null} step @param {string[]} more */
+  const end = (step, more, refused = false) => ({ ok: step == null, step, worktree, branch, refreshed, migrated, skills, lines: [...lines, ...more], discard, ...(refused ? { refused } : {}) });
+  try {
+    trialWorktree({ repo, version, deployment, run, at: start.at });
+  } catch (error) {
+    return end('worktree', [messageOf(error)]);
+  }
+  lines.push(`the trial worktree: ${worktree} (${branch}) at ${start.at ?? 'origin/main'}`);
+  const old = since ?? ownVersion(start.version) ?? FLOOR;
+  const onMain = ownVersion(start.version) ?? old;
+  const before = checkMarks(start.checked, run, env);
+  if (!start.at) {
+    const laid = layCopy({ worktree, tag, source, from, gh, run, env, lines });
+    ({ refreshed, skills } = laid);
+    if (laid.step) return end(laid.step, laid.more, laid.refused);
+  }
+  const bridged = nameDown({ worktree, repo, at: start.at, version, deployment, env });
+  const newer = newerOut({ worktree, at: start.at, version, old: onMain, run, env });
+  lines.push(...bridged.lines, ...newer.lines);
+  const migration = migrateStep(worktree, old, version, run, { ...env, RT_DEPLOYMENT: deployment ?? '' });
+  lines.push(...migration.lines);
+  migrated = { files: [...new Set([...migration.files, ...bridged.files, ...newer.files])], localDir: migration.localDir };
+  if (!migration.ok) return end('migrate', [], migration.refused);
+  const view = migrated.localDir ? { ...env, [LOCAL_SETTINGS]: migrated.localDir } : env;
+  const settings = settingsStep(before, checkMarks(worktree, run, view), { down: compareVersions(version, old) < 0 });
+  lines.push(...settings.lines);
+  if (!settings.ok) return end('settings', []);
+  const dry = dryStep(migration.machine);
+  lines.push(...dry.lines);
+  if (!dry.ok) return end('machine', []);
+  const smoke = smokeStep(worktree, run, view);
+  return end(smoke.ok ? null : 'smoke', smoke.lines);
+}
+
+/** @param {{ repo: string, worktree: string, branch: string, run?: Run }} o @returns {{ ok: boolean, lines: string[] }} */
+export function discard({ repo, worktree, branch, run = runCommand }) {
+  const primary = primaryCheckout(repo) ?? repo;
+  const steps = [['worktree', 'remove', '--force', worktree], ['branch', '-D', branch]].map((args) => ({ args, r: git(run, primary, args) }));
+  const lines = steps.map(({ args, r }) => (r.status === 0 ? `removed: git ${args.slice(0, 2).join(' ')} ${quote(args.at(-1) ?? '')}` : `not removed (${firstLine(r.stderr)}): git -C ${quote(primary)} ${args.map(quote).join(' ')}`));
+  return { ok: steps.every((s) => s.r.status === 0), lines };
+}
+
+if (isMain(import.meta.url)) {
+  /** @type {{ to?: string, source?: string, keep?: boolean } | null} */
+  let a;
+  try {
+    ({ values: a } = parseArgs({ options: { to: { type: 'string' }, source: { type: 'string' }, keep: { type: 'boolean' } } }));
+  } catch {
+    a = null;
+  }
+  if (!a?.to || !TAG.test(a.to) || (a.source !== undefined && !SOURCE.test(a.source))) {
+    console.error(USAGE);
+    process.exit(2);
+  }
+  const repo = productRoot();
+  let result;
+  try {
+    result = trial({ repo, tag: a.to, source: a.source, deployment: deploymentOf() });
+  } catch (error) {
+    console.error(`update-trial: ${firstLine(messageOf(error))}`);
+    process.exit(2);
+  }
+  for (const line of result.lines) console.log(line);
+  if (result.step !== 'worktree') {
+    if (a.keep) console.log([`kept ${result.worktree} (${result.branch}); to remove it:`, ...result.discard.map((c) => `  ${c}`)].join('\n'));
+    else for (const line of discard({ repo, worktree: result.worktree, branch: result.branch }).lines) console.log(line);
+  }
+  console.log(result.ok ? `update trial: passed, ${a.to} lays, checks and starts; the product's checkouts still run the old version` : `update trial: FAILED at ${STEPS[/** @type {Step} */ (result.step)]}; the product's checkouts still run the old version`);
+  process.exit(result.ok ? 0 : result.refused ? 2 : 1);
+}

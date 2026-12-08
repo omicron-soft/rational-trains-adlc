@@ -1,0 +1,173 @@
+# Getting started: install, and a first train
+
+This page walks you from nothing to your first train: what Rational Trains
+needs, the plugin, the setup wizard step by step, and the proof train that
+ends the install. The [README](../README.md) says the same in brief.
+
+## 1. What it needs from you first
+
+| what | check it with |
+|---|---|
+| a Linux or macOS machine (on Windows, WSL) | |
+| Node.js 24 or newer | `node --version` |
+| git, with your name and email set | `git config user.name`, `git config user.email` |
+| tmux | `tmux -V` |
+| Claude Code, signed in with your Claude subscription (or an Anthropic API key where you have none) | `claude auth status` |
+| the GitHub CLI, `gh`, signed in, and your product's repository on GitHub | `gh auth status` |
+| git signed in to GitHub through `gh` | `gh auth setup-git` sets it once |
+| for the cloud mode only: the Google Cloud CLI, `gcloud`, and a project with billing on | `gcloud --version` |
+
+**Cloud or local.** In the cloud mode the trains keep their records (the
+journal) in Google BigQuery and run the tests in Google Cloud Build, in your
+own project. In the local mode the journal is a SQLite file on your machine
+and the tests run there: no Google Cloud at all. The wizard asks which only
+where `gcloud` on your machine is set to a project; otherwise it is local.
+
+Nothing has to be perfect before you start: the wizard's first step checks
+each of these, and a doctor reads the machine before any question, each
+problem with the command that fixes it.
+
+## 2. Add the plugin
+
+Open Claude Code at your product repository's root and type these two lines in
+its prompt, not in a shell:
+
+```text
+/plugin marketplace add omicron-soft/rational-trains-adlc
+/plugin install rational-trains@rational-delivery
+```
+
+When the install asks for a scope, choose **project scope** (the dialog offers
+user scope first): the plugin's entry goes into your repository's
+`.claude/settings.json`, so your whole team gets it from the repository. User
+scope may work across all your repositories but is not guaranteed; local scope
+is not supported, and the setup stops on it with the commands that repair it.
+
+From a shell at the same root, the same two steps are
+`claude plugin marketplace add omicron-soft/rational-trains-adlc`, then
+`claude plugin install rational-trains@rational-delivery --scope project`.
+
+## 3. Start the setup
+
+Say *"install Rational Trains here"* in Claude Code, or run
+`/rational-trains:rt-setup`. Your agent talks you through it in your language;
+the wizard does the work.
+
+**The first copy.** The plugin brings the skills, not the system they run on.
+So the setup first puts the system's copy into your repository: a folder,
+`rational-trains/`, and a few files beside it, in one commit on a branch of its
+own, nothing pushed. It shows you what it would add before it writes, and asks
+the one name it keeps for good, the label every train of your product will
+carry. Then it offers the push, the pull request and its merge. Once that is
+merged, the setup goes on from `main`.
+
+**Every command that is left for you comes two ways.** Your agent asks once:
+it runs the command here, on your yes, Claude Code asking you before each one;
+or it hands you the command as one line to run yourself. Some steps stay yours
+whatever you choose, and the setup says why each time: a sign-in (`gh`,
+`gcloud`, `claude`, in your browser), a key (a line you write into
+`rational-trains.env` yourself: a key never passes through the setup), money
+and access in Google Cloud, Claude Code's own "trust this folder?", and the go
+of each train.
+
+## 4. Answer the wizard
+
+The wizard reads your product first, then offers two tracks:
+
+- **The quick start**: only the questions that matter, a safe default kept
+  for every other one. Your agent says first what it keeps, and you can answer
+  any of those too. Recommended for a first install.
+- **The full setup**: every question.
+
+It asks one thing at a time, says where you are ("the second of four: two
+more, then the dry run"), and takes no answer for you: every question asked is
+yours, an "ok" included. Then **the dry run**: every file it would change and
+every command it would offer, in plain words, the full output on request.
+Nothing is written before your yes.
+
+Its steps, in order:
+
+1. **This machine**: the tools the trains need (Node, git, the GitHub CLI,
+   Claude Code, tmux, and the Google Cloud CLI for the cloud mode), the
+   machine's service manager, and how much work it can take at once, from its
+   cores and memory.
+2. **Your AI keys**: which models the trains can use, each key found or
+   missing (a key is never shown), and one test request each, on your yes.
+   Claude Sonnet reviews every change; other reviewers join where your keys
+   allow them.
+3. **Claude**: whether your Claude subscription runs the trains, or an
+   Anthropic API key, billed per token, where you have no subscription.
+4. **This installation**: its name and repository, the name your trains go
+   by, where the trains keep their records and run their tests (cloud or
+   local, asked where `gcloud` is set to a project), a GitHub Projects board to
+   show your trains on (or none), a to-do list (or none), and the reviewers
+   your keys allow.
+5. **Your product**: how it is versioned, tested, installed and released,
+   written to `rational-trains.product.conf`, your product's own file of
+   settings.
+6. **The plugin**: the plugin registered in your repository, so your team
+   gets the trains' skills. Each teammate then runs two commands of their own,
+   once, in their checkout; the setup's last list prints them.
+7. **Google Cloud (cloud only)**: the project, billing, its services, where
+   the records and test reports are kept, and the accounts the trains and the
+   tests run as, with their roles. What only you may do there (billing, a
+   project, an identity, a key, a role) comes as one script for you to run.
+8. **This machine's install**: the system's files on `main`, the schedule
+   that starts your trains and the watchdog that guards it, notices to your
+   phone if you want them, and, last, Claude Code's trust of the folders the
+   trains work in.
+9. **Telemetry**: anonymous run data, sent only on your yes; off otherwise.
+10. **The check**: the doctor reads this machine, then the deployment check
+    reads every item of the installation, each one ✅ or ➖. While something is
+    left, the setup ends with **Next steps**: what is left, whose it is, and
+    its one command.
+11. **The proof**: one small real change in your repository, built, tested,
+    reviewed and merged by the trains (below).
+
+**The manual path.** Whoever wants every step in their own hands runs the
+wizard on a terminal, from the product's root:
+`node rational-trains/train/setup/wizard.mjs` asks each question itself, and
+`--quick` asks only the ones that matter. Both paths run the same steps.
+
+## 5. The first train: the proof
+
+Once the check is green, the wizard offers the proof: one small car, a page
+`docs/rational-trains.md` that describes your installation, and the train that
+carries it, filed as issues in your repository with every go box unticked.
+
+1. **Read the train's issue.** It says what the train will do and which
+   steps stay yours.
+2. **Give the go**: tick its boxes on GitHub. That is yours alone, never the
+   agent's. Ticking **Authority** hands every merge of that train, and its
+   release, to its conductor, the Claude Code session that runs it, so no merge
+   waits for another yes; leave it unticked to lead the train and merge by
+   hand.
+3. **Start it now, or later.** Every train starts the same way: the schedule
+   looks for a go three times an hour. The setup offers to start it now; or
+   leave it, and the schedule picks it up.
+4. **Watch it.** `tw` in a terminal shows every train; `/rational-trains:factory`
+   opens the Factory Center, the same trains in your browser, with what waits
+   for you. Each run of the proof step shows the ladder: the build, the tests,
+   the review, the report, the merge, each ✅ or ⏳.
+
+The installation is finished when the proof train has arrived, and only the
+proof step says so.
+
+## 6. From here
+
+- **Form a train**: file an issue, then say *"form a train from issue #N"*.
+  You read the plan and give the go, as for the proof.
+- **Polish by hand**: work in a local session; once the result is what you
+  want, say *"train-polish"*, and it files the findings, pushes the branch and
+  asks which train carries it.
+- **The code analysers**: `node rational-trains/train/analysers.mjs` prints
+  their install commands. Without them the trains skip those checks.
+- **Ask in chat**: in a new Claude Code session in your repository, ask
+  *"what is train N doing?"*.
+- **Update**: `node rational-trains/train/update.mjs --check` shows what an
+  update would do and changes nothing; [Updating](designs/updating.md) says
+  the rest. **Remove**: [Removing or reinstalling](designs/removing.md).
+
+The words the trains use, each with one meaning, are in
+[the glossary](glossary.md); every other page is in
+[the documentation's index](README.md).

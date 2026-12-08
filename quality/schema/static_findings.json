@@ -1,0 +1,142 @@
+[
+  {
+    "name": "run_id",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "The run (test_runs.run_id)."
+  },
+  {
+    "name": "tool",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "The tool, as its baseline file names it (rational-trains/ci/static/baseline/<tool>.json): eslint, knip, semgrep, osv, jscpd, depcruise."
+  },
+  {
+    "name": "kind",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "tool: the tool's own row, one per tool per run whatever its status. rule: one of its rules. metric: a measured figure that is not a count (value)."
+  },
+  {
+    "name": "rule",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "The rule, as the tool names it; the metric's name; (tool) on the tool's own row. Key with run_id, tool and kind."
+  },
+  {
+    "name": "recorded_at",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED",
+    "description": "When this row was written. Append-only: the latest row per (run_id, tool, kind, rule) counts (view static_findings_latest)."
+  },
+  {
+    "name": "source",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "build."
+  },
+  {
+    "name": "started_at",
+    "type": "TIMESTAMP",
+    "mode": "NULLABLE",
+    "description": "The run's start (test_runs.started_at). The partition column."
+  },
+  {
+    "name": "commit",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "The run's commit; it ends -dirty when the source had uncommitted changes."
+  },
+  {
+    "name": "branch",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "mode",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "The tool's mode in its baseline file: off, report or enforce. Null when that file could not be read."
+  },
+  {
+    "name": "status",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "The tool's status in this run, on every one of its rows: ok, off, did not run (it crashed, timed out or left no result: fails nothing), invalid (its baseline file could not be read: fails the run)."
+  },
+  {
+    "name": "reason",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "Why the tool did not run, or what is wrong with its baseline file."
+  },
+  {
+    "name": "version",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "The tool's version, as its adapter reported it."
+  },
+  {
+    "name": "seconds",
+    "type": "FLOAT64",
+    "mode": "NULLABLE",
+    "description": "How long the tool took in this run."
+  },
+  {
+    "name": "severity",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "The rule's severity, in the tool's own words. Null when the tool gives none."
+  },
+  {
+    "name": "count",
+    "type": "INT64",
+    "mode": "NULLABLE",
+    "description": "kind rule: the rule's findings in this run (for some rules a sum, such as jscpd's duplicated lines). kind tool: all of the tool's findings. Null when the tool did not run or is off: never 0 for a count that was not taken."
+  },
+  {
+    "name": "baseline",
+    "type": "INT64",
+    "mode": "NULLABLE",
+    "description": "kind rule: the count the tool's baseline file allows for the rule (0 for a rule it does not name); null for a rule the ratchet does not hold (reportOnly). kind tool: the sum over its rules that have one."
+  },
+  {
+    "name": "held",
+    "type": "BOOL",
+    "mode": "NULLABLE",
+    "description": "kind rule: whether the ratchet holds this rule in this run: the tool is in enforce and the rule is not reportOnly."
+  },
+  {
+    "name": "change",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "kind rule: increase, decrease or same against the baseline; reported for a rule with no baseline."
+  },
+  {
+    "name": "failed",
+    "type": "BOOL",
+    "mode": "NULLABLE",
+    "description": "kind rule: a held rule above its baseline, or a held excess this run did not measure (#1256). kind tool: the tool fails the run (such a rule, or an unreadable baseline file)."
+  },
+  {
+    "name": "value",
+    "type": "FLOAT64",
+    "mode": "NULLABLE",
+    "description": "kind metric: the figure, such as jscpd's duplication percentage."
+  },
+  {
+    "name": "repo",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "The repository (owner/name) of the deployment that wrote the row (#1638): stamped by the journal's one writer, and only for a deployment that names itself (RT_DEPLOYMENT, #1635). NULL is the first deployment's: its writers never set it, and its rows are not backfilled."
+  },
+  {
+    "name": "rt_version",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "The version of the system whose code wrote the row (#1749): the semver in the writing checkout's own version file under rational-trains/ (#1746), stamped by the journal's one writer; a cloud build's from the tree it was given. NULL for a row written before the column, or when that file is missing or not semver: never a guess."
+  },
+  { "name": "plugin_version", "type": "STRING", "mode": "NULLABLE", "description": "The version of the Claude Code plugin that ran the process that did the work (#939): the semver in the manifest under CLAUDE_PLUGIN_ROOT, stamped by the journal's one writer; a station or a collector stamps the producer's, from its file or its logged verdict, never its own. NULL where no plugin ran it, the manifest is unreadable, or the producer carried none: never a guess." },
+  { "name": "node_version", "type": "STRING", "mode": "NULLABLE", "description": "The Node.js version of the process that did the work (#939), as process.versions.node gives it, stamped like plugin_version: the producer's, never the station's or the collector's. NULL for a row written before the column, or a producer that carried none." },
+  { "name": "settings_digest", "type": "STRING", "mode": "NULLABLE", "description": "The settings digest of the process that did the work (#938, #939): settings_snapshots holds its rows under this digest. Stamped like plugin_version: the producer's, never the station's or the collector's. NULL for a row written before the column, or a producer that carried none." }
+]

@@ -1,0 +1,1 @@
+This pull request is one car of a train that is now complete. The checkout is the train's END state ({{to}}), so later cars may have changed this code since: judge the code as it is now, and say when a problem this diff introduced was fixed later. Migration SQL in the diff has not been applied anywhere yet: review it before it runs.

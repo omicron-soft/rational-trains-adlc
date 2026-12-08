@@ -1,0 +1,40 @@
+{
+  "contract": 1,
+  "kind": "result",
+  "seam": "tests",
+  "adapter": {
+    "id": "pytest",
+    "version": "1.0.0"
+  },
+  "source": {
+    "commit": "0123456789abcdef0123456789abcdef01234567",
+    "tree": "89abcdef0123456789abcdef0123456789abcdef"
+  },
+  "scope": {
+    "mode": "full"
+  },
+  "component": null,
+  "target": null,
+  "environment": null,
+  "channel": null,
+  "tool": {
+    "version": "8.3.4",
+    "config": "pyproject.toml"
+  },
+  "state": "failed",
+  "payload": {
+    "exit": 1,
+    "format": "junit-xml",
+    "selection": {
+      "mode": "full",
+      "reason": "the product declares no selection"
+    },
+    "totals": {
+      "tests": 12,
+      "passed": 11,
+      "failed": 1,
+      "skipped": 0
+    }
+  },
+  "raw": "junit.xml"
+}

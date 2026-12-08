@@ -1,0 +1,17 @@
+TN:
+SF:lib/a.mjs
+DA:1,1
+DA:2,0
+DA:3,2
+DA:4,0
+BRDA:1,0,0,1
+BRDA:1,0,1,0
+BRDA:3,1,0,-
+end_of_record
+SF:ci/b.mjs
+DA:1,1
+DA:2,0
+end_of_record
+SF:node_modules/x/index.js
+DA:1,1
+end_of_record

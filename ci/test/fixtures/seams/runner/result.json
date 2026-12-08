@@ -1,0 +1,32 @@
+{
+  "contract": 1,
+  "kind": "result",
+  "seam": "runner",
+  "adapter": {
+    "id": "python-image",
+    "version": "1.0.0"
+  },
+  "source": {
+    "commit": "0123456789abcdef0123456789abcdef01234567",
+    "tree": "89abcdef0123456789abcdef0123456789abcdef"
+  },
+  "scope": {
+    "mode": "full"
+  },
+  "component": null,
+  "target": null,
+  "environment": null,
+  "channel": null,
+  "tool": {
+    "version": "27.3.1",
+    "config": "Dockerfile"
+  },
+  "state": "passed",
+  "payload": {
+    "tag": "rt-runner-3f2a9c",
+    "digest": "sha256:abababababababababababababababababababababababababababababababab",
+    "os": "linux",
+    "arch": "amd64"
+  },
+  "raw": "build.log"
+}

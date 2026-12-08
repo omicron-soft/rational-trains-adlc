@@ -1,0 +1,7 @@
+[
+  {
+    "name": "slow",
+    "command": "uv run pytest -q tests/slow --junitxml=reports/slow.xml",
+    "report": { "format": "junit-xml", "dialect": "pytest", "path": "reports/slow.xml" }
+  }
+]

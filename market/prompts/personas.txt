@@ -1,0 +1,4 @@
+Create {{count}} realistic, DIVERSE people for this market segment:
+{{segment}}
+
+Vary country (mostly EU and US, some elsewhere), company size within the segment, seniority, temperament (enthusiast, pragmatist, skeptic, burned by AI before, budget-constrained), and trust in AI agents. Include at least {{skeptics}} skeptics. Be concrete: real-sounding tools, budgets in money per month, specific pains. No famous people.

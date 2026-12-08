@@ -1,0 +1,59 @@
+# The macOS proof of the platform layer, on the owner's word (#193, #231): the darwin-only cases and the portability test, never the suite (#22).
+# On Node 24 and Node 26 (#664): the journal's views on each one's SQLite; never an alias, which may pick a pre-release.
+# Pull requests into main only (#990): a car's PR into train/* pushes many times and macOS minutes bill at ten times Linux's.
+name: macos-smoke
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - lib/platform.mjs
+      - lib/lock.mjs
+      - lib/launchd.mjs
+      - lib/timeout.mjs
+      - lib/claude-login.mjs
+      - lib/sqlite.mjs
+      - train/*.sh
+      - train/doctor*
+      - train/doctor/**
+      - train/watch/train-watch
+      - train/dispatch-cron.mjs
+      - train/machine.mjs
+      - ci/lib.sh
+      - '**/*-macos.test.mjs'
+      - quality/sqlite-*.mjs
+      - quality/views-sqlite/**
+      - quality/check-views/sqlite.mjs
+      - quality/railgun-report.mjs
+      - quality/history.mjs
+      - quality/journal-check.mjs
+      - ci/test/sqlite-views.test.mjs
+      - ci/test/sqlite-twins.test.mjs
+      - ci/test/sqlite-scorecard.test.mjs
+      - ci/test/sqlite-scorecard-runs.test.mjs
+      - ci/test/sqlite-trends.test.mjs
+      - ci/test/sqlite-views-664.test.mjs
+      - ci/test/sqlite-railgun.test.mjs
+      - .github/workflows/macos-smoke.yml
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['24', '26']
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ matrix.node }}
+      - run: node -p "process.version + ', SQLite ' + new (require('node:sqlite').DatabaseSync)(':memory:').prepare('SELECT sqlite_version() AS v').get().v"
+      - run: brew install tmux
+      - run: node --import ./lib/test-names.mjs --test $(git ls-files '*-macos.test.mjs') ci/test/macos-portability.test.mjs
+      - run: node --import ./lib/test-names.mjs --test ci/test/sqlite-views.test.mjs ci/test/sqlite-twins.test.mjs ci/test/sqlite-scorecard.test.mjs ci/test/sqlite-scorecard-runs.test.mjs ci/test/sqlite-trends.test.mjs ci/test/sqlite-views-664.test.mjs ci/test/sqlite-railgun.test.mjs

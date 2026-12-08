@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "prepare.schema.json",
+  "title": "The prepare seam: a command run in a tree, its outputs the folders it makes (#454; wired by #456)",
+  "$defs": {
+    "declaration": {
+      "type": "object",
+      "required": ["command", "outputs"],
+      "additionalProperties": false,
+      "properties": {
+        "command": { "$ref": "envelope.schema.json#/$defs/text" },
+        "outputs": { "type": "array", "items": { "$ref": "envelope.schema.json#/$defs/relative" } }
+      }
+    },
+    "result": {
+      "type": "object",
+      "required": ["exit", "outputs"],
+      "additionalProperties": false,
+      "properties": {
+        "exit": { "type": "integer" },
+        "outputs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "made"],
+            "additionalProperties": false,
+            "properties": { "path": { "$ref": "envelope.schema.json#/$defs/relative" }, "made": { "type": "boolean" } }
+          }
+        },
+        "seconds": { "type": "number", "minimum": 0 }
+      }
+    }
+  }
+}

@@ -1,0 +1,24 @@
+# .gitignore's syntax; it replaces Semgrep's own default list, so everything left out is named here (#888).
+node_modules/
+dist/
+build/
+coverage/
+test/
+tests/
+__tests__/
+__mocks__/
+fixtures/
+*.test.*
+*.spec.*
+*.generated.*
+*.min.js
+# LAUNCHER_FILES (ci/copy-integrity.mjs): cloud-test.sh writes them into the upload, the branch's commits among them.
+flag-context.json
+static-context.json
+typing-context.json
+gitleaks-commits.json
+changed-lines.json
+test-selection.json
+public-paths-previous.json
+static-adapters.json
+static-adapters/

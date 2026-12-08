@@ -1,0 +1,5 @@
+File: src/orders/total.js:42
+Quote:
+```
+  const total = lines.reduce((sum, line) => sum + line.amount, 0);
+```

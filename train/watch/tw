@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# tw: every deployment's train-watch on this machine in one tmux server of its own (-L watch). It only reads.
+#   tw          open the dashboard, started first when it is not running
+#   tw start    start it, or bring its windows in step with the schedule, without opening it
+#   tw stop     end it
+#   tw -l       the deployments it finds, one per line: <window name> TAB <deployment, - for the first> TAB <its train-watch>
+#   tw listed <deployment or -> <train-watch>   exit 0 while the schedule still lists it: a tab's loop ends once it is not (#1107)
+#   tw schedule the schedule's rows: <deployment, - for the first> TAB <system folder>, a line none can read on stderr
+# One window per dispatcher the schedule names (its crontab line, or its LaunchAgent on macOS), in the schedule's order,
+# named by the deployment's display name; Ctrl+b 1/2/3 switches, q or Esc detaches only you, each view restarts hourly.
+export PATH="$HOME/.local/bin:$HOME/bin:$PATH"
+unset RT_DEPLOYMENT
+SOCKET=${TW_SOCKET:-watch}
+SELF=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")
+# #2127: the schedule's one reader lies beside the file tw really is (~/.local/bin/tw is a link), followed link by link as macOS reads them.
+REAL=${BASH_SOURCE[0]}
+while [ -L "$REAL" ]; do L=$(readlink "$REAL"); case $L in /*) REAL=$L ;; *) REAL=$(dirname "$REAL")/$L ;; esac; done
+READER=$(cd "$(dirname "$REAL")" && pwd)/schedule-line.mjs
+# -u: a shell with no UTF-8 locale had tmux draw every bar and symbol as _ (#1184).
+T() { tmux -u -L "$SOCKET" "$@"; }
+TAG='# #706 train dispatcher'
+LABEL=software.omicron.rational-trains.dispatcher
+
+# <deployment, - for the first> TAB <system folder>: the crontab through the schedule's one reader, as train-watch -l reads it (#111, #2127).
+schedule() {
+  local platform=${RT_PLATFORM_STANDIN:-$(uname -s)} f d sh
+  if [ "$platform" = darwin ] || [ "$platform" = Darwin ]; then
+    for f in "$HOME/Library/LaunchAgents/$LABEL.plist" "$HOME/Library/LaunchAgents/$LABEL".*.plist; do
+      [ -f "$f" ] || continue
+      d=${f##*/}; d=${d%.plist}; d=${d#"$LABEL"}; d=${d#.}
+      [ -z "$d" ] || [[ "$d" =~ ^[a-z][a-z0-9-]{0,39}$ ]] || continue
+      sh=$(plutil -extract ProgramArguments.0 raw -o - "$f" 2>/dev/null) || { echo "!! the LaunchAgent $f is not read: run dispatch.sh --install from its checkout" >&2; continue; }
+      printf '%s\t%s\n' "${d:--}" "$(dirname "$(dirname "$sh")")"
+    done
+    return
+  fi
+  "${DISPATCH_CRONTAB:-crontab}" -l 2>/dev/null | node "$READER" --list
+  return 0
+}
+
+# Never an empty list for want of the reader (#2127).
+has_reader() {
+  [ -f "$READER" ] && return 0
+  echo "tw: its schedule reader $READER is not beside it: run the machine step again, node <the system folder>/train/machine.mjs --tw" >&2
+  return 1
+}
+
+# RT_SYSTEM_NAME, else the deployment's name, else the repository's (lib/settings.mjs displayName, #470).
+name_of() {
+  local d=$1 n; [ "$d" = - ] && d=""
+  n=$(RT_DEPLOYMENT=$d node "$2/lib/config.mjs" systemName 2>/dev/null) && [ -n "$n" ] && { printf '%s' "$n"; return; }
+  [ -n "$d" ] && { printf '%s' "$d"; return; }
+  n=$(node "$2/lib/config.mjs" repoName 2>/dev/null) && [ -n "$n" ] && { printf '%s' "$n"; return; }
+  printf 'first'
+}
+
+# <window name> TAB <deployment or -> TAB <train-watch>, once per deployment.
+views() {
+  local seen=" " d sys w
+  while IFS=$'\t' read -r d sys; do
+    [[ "$seen" == *" $d "* ]] && continue
+    w=$sys/train/watch/train-watch
+    [ -x "$w" ] || { echo "tw: ${d/#-/the first deployment}'s $w is not there to run: its tab is left out" >&2; continue; }
+    seen+="$d "
+    printf '%s\t%s\t%s\n' "$(name_of "$d" "$sys" | tr '\t\n' '  ')" "$d" "$w"
+  done < <(schedule)
+}
+
+HOURLY=""
+for t in timeout gtimeout; do command -v "$t" >/dev/null 2>&1 && { HOURLY="$t --foreground 1h"; break; }; done
+# timeout's 124 is the hourly restart; any other end is said under the view's own last words, kept on the screen (#1182),
+# then the view starts again in 30 s. It runs under bash -c, never tmux's default-shell (#824).
+# At each restart a deployment the schedule no longer lists ends its loop, and its tab with it (#1107).
+loop() {
+  local d=$1; [ "$d" = - ] && d=""
+  printf 'while true; do RT_DEPLOYMENT=%q %s %q; rc=$?; %q listed %q %q || exit 0; [ $rc -ne 124 ] && { echo "train-watch ended ($rc); starting again in 30 s (q or Esc to leave)"; sleep 30; }; clear; done' "$d" "$HOURLY" "$2" "$SELF" "$1" "$2"
+}
+
+start() {
+  if ! command -v tmux >/dev/null 2>&1; then
+    local how='sudo apt install tmux'; [ "$(uname -s)" = Darwin ] && how='brew install tmux'
+    echo "tw needs tmux, which is not installed here: $how" >&2
+    return 1
+  fi
+  local list name d w id k current="" n=0
+  has_reader || return 1
+  list=$(views)
+  if [ -z "$list" ]; then
+    echo "tw: no deployment's dispatcher is installed on this machine (no crontab line or LaunchAgent '$TAG'), so there is nothing to watch" >&2
+    T kill-server 2>/dev/null
+    return 1
+  fi
+  local keys
+  keys=$(awk -F'\t' '{ print $2 "|" $3 }' <<<"$list")
+  if T has-session -t watch 2>/dev/null; then
+    current=$(T list-windows -t watch -F $'#{window_id}\t#{@tw}')
+    while IFS=$'\t' read -r id k; do
+      [ -n "$id" ] && ! grep -qxF -- "$k" <<<"$keys" && T kill-window -t "$id"
+    done <<<"$current"
+  fi
+  while IFS=$'\t' read -r name d w; do
+    n=$((n + 1))
+    id=$(awk -F'\t' -v k="$d|$w" '$2 == k { print $1; exit }' <<<"$current")
+    if [ -n "$id" ]; then T rename-window -t "$id" "$name"; continue; fi
+    if T has-session -t watch 2>/dev/null; then id=$(T new-window -d -t watch: -n "$name" -P -F '#{window_id}' bash -c "$(loop "$d" "$w")")
+    else id=$(T new-session -d -s watch -n "$name" -P -F '#{window_id}' bash -c "$(loop "$d" "$w")"); fi
+    T set-option -w -t "$id" @tw "$d|$w"
+  done <<<"$list"
+  T set-option -g base-index 1
+  T set-option -g renumber-windows on
+  T move-window -r -t watch 2>/dev/null
+  T set-option -g escape-time 50
+  T set-option -g status on
+  T set-option -g status-left ''
+  T set-option -g status-right " Ctrl+b 1-$n · q leaves "
+  T set-option -g status-style 'bg=black,fg=colour244'
+  T set-option -g window-status-format ' #I #W '
+  T set-option -g window-status-current-format '#[fg=black,bg=green] #I #W #[default]'
+  T bind-key -n q detach-client
+  T bind-key -n Escape detach-client
+}
+
+case "${1:-}" in
+  -l) has_reader || exit 1; views; exit 0 ;;
+  schedule) has_reader || exit 1; schedule; exit 0 ;;
+  listed) [ $# -eq 3 ] || { echo "usage: tw listed <deployment or -> <train-watch>" >&2; exit 64; }
+    has_reader 2>/dev/null || exit 0
+    views 2>/dev/null | awk -F'\t' -v k="$2|$3" '$2 "|" $3 == k { f = 1 } END { exit !f }'; exit $? ;;
+  stop) T kill-server 2>/dev/null; exit 0 ;;
+  start) start; exit $? ;;
+  "") start || exit 1; exec tmux -u -L "$SOCKET" attach -t watch ;;
+  *) echo "usage: tw [start | stop | -l | schedule]" >&2; exit 64 ;;
+esac
