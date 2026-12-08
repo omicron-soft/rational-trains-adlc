@@ -36,7 +36,7 @@
     "espree": "^11.2.0",
     "jscpd": "5.3.3",
     "knip": "6.38.0",
-    "typescript": "5.9.3"
+    "typescript": "7.0.2"
   },
   "overrides": {
     "cross-spawn": "7.1.2"
