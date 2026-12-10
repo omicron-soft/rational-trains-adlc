@@ -2,6 +2,8 @@
 // A default `gh auth login` token has no read:project: GitHub refuses a whole query that names the board.
 import fs from 'node:fs';
 
+import { restTrains } from './rest-trains.mjs';
+
 const args = process.argv.slice(2);
 const file = String(process.env.SMOKE_GITHUB);
 /** @type {{ issues: Record<string, any> }} */
@@ -43,7 +45,6 @@ if (args[0] === 'project' || /projectItems|projectv2/i.test(line)) refuse();
 
 if (args[0] === 'api' && args[1] === 'graphql') {
   const q = String(args.find((a) => a.startsWith('query=')) ?? '').slice('query='.length);
-  const search = (/** @type {string} */ name) => String(args.find((a) => a.startsWith(`${name}=`)) ?? '');
   /** @type {Record<string, any>} */
   const data = {};
   const repos = [...q.matchAll(/(?:(\w+):\s*)?repository\(/g)].map((m) => ({ at: m.index ?? 0, key: m[1] ?? 'repository' }));
@@ -52,15 +53,14 @@ if (args[0] === 'api' && args[1] === 'graphql') {
     const repo = repos.filter((r) => r.at < (m.index ?? 0)).at(-1);
     if (repo) data[repo.key][m[1] ?? m[2]] = node(issue(Number(m[3])));
   }
-  if (/issues\(first: \d+, states: OPEN, labels:/.test(q)) for (const r of repos) data[r.key].issues = { nodes: [] };
-  const titled = (/** @type {string} */ spec, /** @type {string} */ state) => {
-    const word = /in:title "([^"]+)"/.exec(spec)?.[1] ?? '';
-    return Object.values(github.issues).filter((i) => (i.state ?? 'OPEN') === state && word && i.title.includes(word)).map(node);
-  };
-  if (/open: search\(/.test(q)) data.open = { issueCount: titled(search('search'), 'OPEN').length, nodes: titled(search('search'), 'OPEN') };
-  if (/closed: search\(/.test(q)) data.closed = { nodes: titled(search('closedSearch'), 'CLOSED') };
   if (Object.keys(data).length) answer({ data });
 }
+
+// #2216: readAll's REST reads with no board: the title searches, the blockers, a train by its number, its sub-issues.
+const searched = new URLSearchParams(String(args.find((a) => String(a).startsWith('search/issues?')) ?? '').split('?')[1] ?? '').get('q') ?? '';
+const byTitle = (/** @type {string} */ state) => Object.values(github.issues).filter((i) => (i.state ?? 'OPEN') === state && searched && i.title.includes(/in:title "([^"]+)"/.exec(searched)?.[1] ?? '')).map(node);
+const restAnswer = restTrains({ open: byTitle('OPEN'), closed: byTitle('CLOSED'), issues: Object.values(github.issues).map(node) })(args);
+if (restAnswer != null) answer(restAnswer);
 
 const flag = args.findIndex((a) => a === '--jq' || a === '-q');
 const jq = flag < 0 ? null : args[flag + 1];

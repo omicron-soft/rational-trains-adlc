@@ -6,6 +6,7 @@
 // #1588: the deadline is this process's timer, never a heartbeat (G2); the group is registered for the car (G1).
 // #1736: --lane is a whole lane, its driver's steps each under a lane-run.mjs of their own: registered, no deadline.
 // #1605: TERM, INT or HUP ends the group as lane-stop.mjs does before lane-run exits by it; a SIGKILL cannot be caught.
+// #2286: the hooks go in before the group starts, so a signal at its registration finds them.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -54,8 +55,16 @@ export async function main(argv, { env = process.env, registry = registryOf(), s
   const atCeiling = !run.lane && (run.timeoutMs == null || run.timeoutMs >= ceilingMs);
   const limitMs = run.lane ? 0 : atCeiling ? ceilingMs : /** @type {number} */ (run.timeoutMs);
   const started = Date.now();
-  const { child, pgid, state } = superviseGroup(run.command, run.args, { stdio, env, ...(run.cwd ? { cwd: run.cwd } : {}), limitMs, graceMs: GRACE_MS, owner: ownerOf(run.car), registry, tree: true });
-  const release = tiedTo(pgid, { tree: true, seen: () => state.tree, registry, graceMs: GRACE_MS });
+  /** @type {ReturnType<typeof superviseGroup> | undefined} */
+  let group;
+  const release = tiedTo(() => group?.pgid ?? 0, { tree: true, seen: () => group?.state.tree ?? [], registry, graceMs: GRACE_MS });
+  try {
+    group = superviseGroup(run.command, run.args, { stdio, env, ...(run.cwd ? { cwd: run.cwd } : {}), limitMs, graceMs: GRACE_MS, owner: ownerOf(run.car), registry, tree: true });
+  } catch (error) {
+    release();
+    throw error;
+  }
+  const { child, pgid, state } = group;
   const { car } = run;
   if (run.lane) process.stderr.write(`lane-run: car #${car}'s lane runs as group ${pgid}, with no step deadline; stop it with lane-stop.mjs --car ${car} --pid ${pgid}\n`);
   /** @type {number} */

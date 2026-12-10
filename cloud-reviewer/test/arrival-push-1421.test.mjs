@@ -10,6 +10,7 @@ import { ARRIVAL_KEEP_DAYS, ARRIVAL_RETRY_HOURS, arrivalLine, arrivalManual, arr
 import { newestArrival } from '../../train/ingest.mjs';
 import { FIELDS, notifyCmd, repoEnv, run, stateFile, tick } from '../../train/signal.mjs';
 import { writeUi } from '../../train/watch/ui-settings.mjs';
+import { restTrains } from '../../ci/test/fixtures/rest-trains.mjs';
 
 const RETRO = '## Retrospective: train #1351';
 const at = (iso) => new Date(iso);
@@ -81,7 +82,9 @@ function fakeGh(state, log) {
   ];
   return (args, input) => {
     const q = (args.find((a) => String(a).startsWith('query=')) ?? '').slice(6);
-    if (q.includes('has:train-state')) return JSON.stringify({ data: { board: { items: { pageInfo: { hasNextPage: false }, nodes: state.issues().map((content) => ({ content })) } }, open: { nodes: [] }, closed: { nodes: [] }, blockers: { issues: { nodes: [] } } } });
+    // #2216: readAll over REST.
+    const rest = restTrains({ board: state.issues() })(args);
+    if (rest != null) return rest;
     if (q.includes('fields(first: 100)')) return JSON.stringify({ data: { node: { fields: { nodes: fields } } } });
     if (q.includes('nodes { number state body')) return JSON.stringify({ data: { repository: { issue: { subIssues: { nodes: [] } } } } });
     if (q.includes('issue(number:')) {

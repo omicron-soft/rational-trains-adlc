@@ -417,7 +417,7 @@ test('#1181 the proof ends with how to watch it: tw, the train, the board when t
   const steps = () => [/** @type {any} */ (checkStepOf(true)), proofStep({ read: journal({ train: null }).read })];
   assert.equal(await main(['--yes', 'proof.file'], { io: /** @type {any} */ (first.io), steps: steps() }), 1);
   assert.ok(first.text().includes(`⏳ Read the train's issue and tick its go boxes yourself; then run this step again.\n${WATCH}`), first.text());
-  assert.ok(!first.text().includes("Train Guard's board"), 'no board: no line');
+  assert.doesNotMatch(first.text(), /^Train Guard's board: /m, 'no board: no line');
   first.done();
 
   const board = standIn();
@@ -425,7 +425,7 @@ test('#1181 the proof ends with how to watch it: tw, the train, the board when t
   const url = `https://github.com/orgs/${VALUES.repoOwner}/projects/7`;
   shown.gh = (/** @type {string[]} */ args) => (args.join(' ') === `project view 7 --owner ${VALUES.repoOwner} --format json --jq .url` ? `${url}\n` : assert.fail(args.join(' ')));
   assert.equal(await main(['--only', 'proof'], { io: /** @type {any} */ (shown), steps: [proofStep({ read: journal({ train: 'running' }).read, check: async () => [] })] }), 1);
-  assert.ok(board.text().includes(`⏳ not proved yet: it is, once the train has arrived\n${WATCH}\nTrain Guard's board: ${url}`), board.text());
+  assert.ok(board.text().includes(`⏳ not proved yet: it is, once the train has arrived\n`) && board.text().includes(`Enjoy building!\n${WATCH}\nTrain Guard's board: ${url}`), board.text());
   shown.gh = () => assert.fail('gh down');
   assert.equal(await main(['--only', 'proof'], { io: /** @type {any} */ (shown), steps: [proofStep({ read: journal({ train: 'running' }).read, check: async () => [] })] }), 1);
   assert.ok(board.text().includes(`Train Guard's board: \`gh project view 7 --owner ${VALUES.repoOwner} --web\``), board.text());

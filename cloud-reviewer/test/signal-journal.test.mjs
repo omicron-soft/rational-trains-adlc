@@ -23,6 +23,7 @@ import { stateDir } from '../../lib/files.mjs';
 import { openDatabase } from '../../lib/sqlite.mjs';
 import { insertRows, readyJournal } from '../../quality/sqlite-journal.mjs';
 import { REPO } from '../../lib/test-names.mjs';
+import { restTrains } from '../../ci/test/fixtures/rest-trains.mjs';
 
 // No board for every case here; an unset number falls back to the checkout's own file, so `none` says it outright.
 process.env.RT_BOARD_NUMBER = 'none';
@@ -84,11 +85,10 @@ function github(issues, { comments = {} } = {}) {
     log.push(line);
     if (args[0] === 'project' || BOARD_WORDS.test(line)) throw scopes();
     const q = String(args.find((a) => a.startsWith('query=')) ?? '').slice(6);
-    if (q.includes('blockers: repository(')) {
-      const trains = Object.fromEntries([...q.matchAll(/t(\d+): issue\(number: \d+\)/g)].map(([, n]) => [`t${n}`, byNumber.has(Number(n)) ? node(byNumber.get(Number(n))) : null]));
-      const open = [...byNumber.values()].filter((i) => titled(i, 'OPEN')).map(node);
-      return JSON.stringify({ data: { ...(Object.keys(trains).length ? { trains } : {}), open: { issueCount: open.length, nodes: open }, closed: { nodes: [...byNumber.values()].filter((i) => titled(i, 'CLOSED')).map(node) }, blockers: { issues: { nodes: [] } } } });
-    }
+    // #2216: the trains, the title searches, the blockers and the sub-issues over REST.
+    const all = [...byNumber.values()];
+    const rest = restTrains({ open: all.filter((i) => titled(i, 'OPEN')).map(node), closed: all.filter((i) => titled(i, 'CLOSED')).map(node), issues: all.map(node) })(args);
+    if (rest != null) return rest;
     const one = q.match(/\{ issue\(number: (\d+)\) \{ (number title|subIssues)/);
     if (one) return JSON.stringify({ data: { repository: { issue: byNumber.has(Number(one[1])) ? node(byNumber.get(Number(one[1]))) : null } } });
     if (q.includes('issueOrPullRequest')) {

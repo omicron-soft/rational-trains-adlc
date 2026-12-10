@@ -11,6 +11,7 @@ import { FIELDS, readAll, signal, trainOf, UNREADABLE } from '../../train/signal
 import { config, filesOf, pause, tick } from '../../train/dispatch.mjs';
 import { productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
 import { copySystem, oneSide } from '../../ci/test/fixtures/product.mjs';
+import { restTrains } from '../../ci/test/fixtures/rest-trains.mjs';
 import { OLD_MACHINE_NAMES } from '../../lib/settings.mjs';
 
 const ROOT = productRoot();
@@ -146,20 +147,16 @@ const readers = { comments: () => ['A car landed.'], tails: () => [], issues: ()
 
 test('#727: a closed train whose board Train state is unset is still read', () => {
   const asked = [];
-  const gh = (args) => {
-    asked.push(args);
-    return JSON.stringify({
-      data: {
-        board: { items: { pageInfo: { hasNextPage: false }, nodes: [{ content: T504 }] } },
-        open: { nodes: [issue(708, B708, { fields: { Version: '0.5.3' }, cars: [458] })] },
-        closed: { nodes: [issue(707, B707, { state: 'CLOSED', fields: { Status: 'Done', Version: '0.5.2' } }), issue(492, 'An issue template, with no State line.', { state: 'CLOSED' })] },
-        blockers: { issues: { nodes: [] } },
-      },
-    });
-  };
+  const open = [issue(708, B708, { fields: { Version: '0.5.3' }, cars: [458] })];
+  const closed = [issue(707, B707, { state: 'CLOSED', fields: { Status: 'Done', Version: '0.5.2' } }), issue(492, 'An issue template, with no State line.', { state: 'CLOSED' })];
+  // #2216: over REST; the title's vehicles keep their board items, read from the board apart.
+  const rest = restTrains({ board: [T504], items: [T504, ...open, ...closed], open, closed, asked });
+  const gh = (args) => rest(args) ?? assert.fail(`unexpected gh ${args.join(' ')}`);
   const { trains } = readAll({ gh });
   assert.deepEqual(trains.map((t) => [t.number, t.state, t.open]).sort((a, b) => a[0] - b[0]), [[504, 'closed', false], [707, 'running', false], [708, 'ready', true]]);
-  assert.match(asked[0].find((a) => a.startsWith('closedSearch=')), /^closedSearch=repo:\S+ is:issue is:closed in:title "Autopilot" sort:updated-desc$/);
+  const searched = asked.filter((u) => u.startsWith('search/issues?')).map((u) => new URLSearchParams(u.split('?')[1]));
+  assert.match(String(searched.find((p) => /is:closed/.test(p.get('q') ?? ''))?.get('q')), /^repo:\S+ is:issue is:closed in:title "Autopilot" sort:updated-desc$/);
+  assert.ok(searched.some((p) => p.get('sort') === 'updated' && p.get('order') === 'desc'), 'the closed search newest first');
 
   const r = signal({ trains, ...readers });
   assert.equal(r.outcome, 'red', 'released and closed, no retrospective yet: still running');
@@ -183,7 +180,8 @@ test('#727: a State word outside the five is unreadable, never the board value',
   assert.equal(notChosen.outcome, 'idle', 'a typo is never chosen, whatever the board says');
   assert.ok(notChosen.notes.some((n) => /^#708 .*\*\*State:\*\* "redy" is no train state/.test(n)));
 
-  const gh = () => JSON.stringify({ data: { board: { items: { pageInfo: { hasNextPage: false }, nodes: [] } }, open: { nodes: [{ ...issue(709, B708.replace('**State:** ready', '**State:** paused')), projectItems: { nodes: [] } }] }, closed: { nodes: [] }, blockers: { issues: { nodes: [] } } } });
+  const rest = restTrains({ open: [{ ...issue(709, B708.replace('**State:** ready', '**State:** paused')), projectItems: { nodes: [] } }] });
+  const gh = (args) => rest(args) ?? assert.fail(`unexpected gh ${args.join(' ')}`);
   assert.deepEqual(readAll({ gh }).trains.map((t) => [t.number, t.state]), [[709, UNREADABLE]]);
 });
 

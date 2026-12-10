@@ -1,6 +1,6 @@
 ---
 name: train-grill
-description: Grill a plan before it is built, this repo's way. An independent read-only session (Codex when it is signed in, otherwise a fresh session of the same model at high effort, never the session that wrote the plan) reads the plan against the code. A second session verifies each finding. Only verified P1/P2 edits are applied, each marked, and one summary comment goes on the subject. Subjects are a train's plan (train-groom's step 9), one car (a car added to a moving train, or before it rides), a Discussion (an architecture direction), or any other issue or plan file. Use when the owner writes "грилл", "погриль", "прожарь план", "проверь план по коду", "grill", "grill the plan", "grill this car", "grill the discussion", or "train-grill". It edits only what the verification confirmed, and it never ticks a go box.
+description: Grill a plan before it is built, this repo's way. An independent read-only session (Codex when it is signed in, otherwise a fresh session of the same model at high effort, never the session that wrote the plan) reads the plan against the code. A second session verifies each finding. Only verified P1/P2 edits are applied, each marked, and one summary comment goes on the subject. Subjects are a train's plan (train-groom's step 9), one car (a car added to a train, formed or moving, or before it rides), a Discussion (an architecture direction), or any other issue or plan file; every later change to a plan (a car added, folded in, rescoped or trimmed, a train extended, a Discussion's direction changed) is grilled again, scoped to what changed. Use when the owner writes "грилл", "погриль", "прожарь план", "проверь план по коду", "grill", "grill the plan", "grill this car", "grill the discussion", or "train-grill". It edits only what the verification confirmed, and it never ticks a go box: the owner does, or a session on the owner's direct instruction (train-groom).
 ---
 
 # The grill: a plan read against the code, every finding verified first
@@ -28,7 +28,7 @@ The skill's source is `rational-trains/skills/train-grill/SKILL.md`; `.claude/sk
 - **Only verified P1/P2 edits change anything**: CONFIRMED or PARTLY, at the verifier's P1 or P2. A REJECTED finding, a P3 or a finding without an edit changes nothing. An edit whose anchor is missing, or found more than once, is refused and named in the summary.
 - **One summary comment, never the raw answer.** A train's is the comment `plan-lint.mjs` reads.
 - **A car the edits grow is sized again** (#2105): where verified edits add Done-when items or touches to a car, the verifying session restates that car's **Size:** line, and the edit carries the new line, marked as the grill's. The summary table shows the old and the new Size for those cars.
-- **An edit that takes a car's Size over the `RT_CAR_MAX_CODE_LINES` cap (250 by default) splits the car** (`train-groom`, step 1), unless the owner gives their word for `large`.
+- **An edit that takes a car's Size over the `RT_CAR_MAX_CODE_LINES` cap (250 by default) keeps the car whole and makes it `large`**, with the reason "kept whole on purpose, one connected and finished change" (#2141). **Only above the split threshold, `RT_CAR_SPLIT_CODE_LINES` (450 by default), does it split the car** (`train-groom`, step 1), unless its halves cannot stand alone and the owner gives their word for `large`.
 
 ## Steps
 
@@ -40,6 +40,8 @@ The subject is one of:
 - `discussion:<N>`: a Discussion;
 - `issue:<N>`: any other issue;
 - `plan:<file>`: a plan file.
+
+**Every later change to a plan is grilled again** (#2141; the owner, 2026-11-04 and 2026-11-30; the shared rule is [`instructions/trains.md`](/instructions/trains.md), "A changed plan is grilled again"): a car added to a train (one formed, given its go, or moving; a `train-polish` addition too), folded in, rescoped or trimmed, a train extended, a Discussion's direction changed. Its subject is the changed car (`car:<N>`), the train, or the Discussion, and the grill is scoped to what changed: once step 2 has written the brief, one line `Scope of this grill: <what changed, and the cars it touches>` goes at the top of its subject file (`brief/train.md`, or `brief/subject.md`) before the grill's command runs. Then step 3's verification and the make-up lint again, before the changed plan is reported ready or the car handed onward. Carts and Ambulances too, though their lint asks for no grill line.
 
 The base is the branch it will build on: `origin/main`, or `origin/train/<Version>` for a car of a moving train. Make a fresh worktree of it, with no env file (`<prefix>` the deployment's worktree prefix, #1644: `worktreePrefix()` in `rational-trains/quality/sessions.mjs` makes it, `<deployment>-wt-` for a deployment that names itself):
 

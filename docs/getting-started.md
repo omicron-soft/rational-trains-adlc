@@ -33,7 +33,7 @@ Open Claude Code at your product repository's root and type these two lines in
 its prompt, not in a shell:
 
 ```text
-/plugin marketplace add omicron-soft/rational-trains-adlc
+/plugin marketplace add rational-delivery/rational-trains
 /plugin install rational-trains@rational-delivery
 ```
 
@@ -44,7 +44,7 @@ scope may work across all your repositories but is not guaranteed; local scope
 is not supported, and the setup stops on it with the commands that repair it.
 
 From a shell at the same root, the same two steps are
-`claude plugin marketplace add omicron-soft/rational-trains-adlc`, then
+`claude plugin marketplace add rational-delivery/rational-trains`, then
 `claude plugin install rational-trains@rational-delivery --scope project`.
 
 ## 3. Start the setup

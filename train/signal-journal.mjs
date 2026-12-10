@@ -23,33 +23,70 @@ export function journalIndex({ read = querySync } = {}) {
 
 const newestFirst = (a, b) => (parse(a.version) && parse(b.version) ? compare(b.version, a.version) : parse(a.version) ? -1 : parse(b.version) ? 1 : 0) || String(bqIso(b.state_at) ?? '').localeCompare(String(bqIso(a.state_at) ?? ''));
 
-/** One request: the index's trains by number, the title searches and the blockers; `named` keeps what the title alone found. */
-export function journalTrains({ gh, read, fields, title, size, named }) {
+/** #2216: every page of a REST read, as gh's `--slurp` gives them; a page that fails throws, never drops a train. */
+export function restPages(gh, url) {
+  const pages = JSON.parse(gh(['api', '--paginate', '--slurp', url]) || 'null');
+  if (!Array.isArray(pages)) throw new Error(`GitHub answered ${url.split('?')[0]} with no pages`);
+  return pages;
+}
+
+/** #2216: a REST issue in the shape `trainOf` reads, with its board item when one was read; its sub-issues are read apart. */
+export function restIssue(r, item = null) {
+  const repo = r.repository?.full_name ?? String(r.repository_url ?? '').match(/\/repos\/([^/]+\/[^/]+)$/)?.[1];
+  return { number: Number(r.number), title: r.title ?? '', state: String(r.state ?? '').toUpperCase(), body: r.body ?? '', id: r.node_id, ...(repo ? { repository: { nameWithOwner: repo } } : {}), projectItems: { nodes: item ? [item] : [] }, subIssues: { nodes: [] } };
+}
+
+/** #2216: one title search, every page; a page GitHub marks incomplete, or a count the pages did not reach (the 1,000-result cap among them), is unreadable. */
+function searchAll(gh, q, order = '') {
+  const pages = restPages(gh, `search/issues?q=${encodeURIComponent(q)}${order}&per_page=100`);
+  const items = pages.flatMap((p) => p?.items ?? []);
+  const count = Number(pages[0]?.total_count);
+  const incomplete = pages.some((p) => p?.incomplete_results === true);
+  if (incomplete || !Number.isFinite(count) || new Set(items.map((i) => i.number)).size < count) throw new Error(`the search ${q} was read only in part (${items.length} of ${Number.isFinite(count) ? count : 'no count'}${incomplete ? ', its results incomplete' : ''}): a train may be past it`);
+  return items.filter((i) => !i.pull_request).map((i) => restIssue(i));
+}
+
+/**
+ * #2216: the open title search whole; the closed one its newest `size` alone, one page and never paginated, as before:
+ * an old closed train is never read by its title. `full`: that page was full, so a train may be past it.
+ */
+export function titleSearches(gh, title, size) {
+  const open = searchAll(gh, `repo:${config().repo} is:issue is:open in:title "${title}"`);
+  const q = `repo:${config().repo} is:issue is:closed in:title "${title}" sort:updated-desc`;
+  const page = JSON.parse(gh(['api', `search/issues?q=${encodeURIComponent(q)}&sort=updated&order=desc&per_page=${size}`]) || 'null');
+  if (!Array.isArray(page?.items) || page.incomplete_results === true) throw new Error(`the search ${q} was read only in part${page?.incomplete_results ? ' (its results incomplete)' : ''}: a train may be past it`);
+  const closed = page.items.filter((i) => !i.pull_request).map((i) => restIssue(i));
+  return { open, closed, full: page.items.length >= size };
+}
+
+/** #2216: the open issues labelled `blocks-trains`; a pull request with the label is no blocker. */
+export const restBlockers = (gh) =>
+  restPages(gh, `repos/${config().repo}/issues?state=open&labels=blocks-trains&per_page=100`)
+    .flat()
+    .filter((i) => i?.number && !i.pull_request)
+    .map((i) => ({ number: i.number }));
+
+/** Over REST (#2216): the index's trains by number, the title searches and the blockers; `named` keeps what the title alone found. */
+export function journalTrains({ gh, read, title, size, named }) {
   const index = journalIndex({ read });
   const rows = new Map(index.map((r) => [Number(r.train_issue), r]).filter(([n]) => Number.isInteger(n) && n > 0));
   const closed = [...rows.values()].filter((r) => r.state === 'closed').sort(newestFirst);
   const wanted = [...[...rows.values()].filter((r) => r.state !== 'closed'), ...closed.slice(0, CLOSED_READ)].map((r) => Number(r.train_issue));
-  const repo = `owner: "${config().repoOwner}", name: "${config().repoName}"`;
-  const q = `query($search: String!, $closedSearch: String!) {
-    ${wanted.length ? `trains: repository(${repo}) { ${wanted.map((n) => `t${n}: issue(number: ${n}) { ${fields} }`).join(' ')} }` : ''}
-    open: search(type: ISSUE, first: ${size}, query: $search) { issueCount nodes { ... on Issue { ${fields} } } }
-    closed: search(type: ISSUE, first: ${size}, query: $closedSearch) { nodes { ... on Issue { ${fields} } } }
-    blockers: repository(${repo}) { issues(first: 50, states: OPEN, labels: ["blocks-trains"]) { nodes { number } } }
-  }`;
-  const d = JSON.parse(gh(['api', 'graphql', '-f', `query=${q}`, '-f', `search=repo:${config().repo} is:issue is:open in:title "${title}"`, '-f', `closedSearch=repo:${config().repo} is:issue is:closed in:title "${title}" sort:updated-desc`]))?.data;
-  if (!d?.blockers || (wanted.length && !d.trains)) throw new Error("the journal's trains could not be read on GitHub");
+  const searched = titleSearches(gh, title, size);
+  const blockers = restBlockers(gh);
+  const titledAll = [...searched.open, ...searched.closed];
+  const byNumber = new Map(titledAll.map((n) => [n.number, n]));
   const found = new Map();
   for (const n of wanted) {
-    const node = d.trains[`t${n}`];
+    // An index train no search brought is read by its number; a pull request of that number is none.
+    const r = byNumber.has(n) ? null : JSON.parse(gh(['api', `repos/${config().repo}/issues/${n}`]));
+    const node = byNumber.get(n) ?? (r && !r.pull_request ? restIssue(r) : null);
     if (node?.number && ofThisRepo(node)) found.set(node.number, node);
   }
-  const titled = [...(d.open?.nodes ?? []), ...(d.closed?.nodes ?? [])].filter((n) => n?.number && !found.has(n.number) && named(n));
+  const titled = titledAll.filter((n) => !found.has(n.number) && named(n));
   for (const n of titled) found.set(n.number, n);
-  const open = { count: Number(d.open?.issueCount), returned: (d.open?.nodes ?? []).length };
-  const cut = Number.isFinite(open.count) && open.count > open.returned ? open : null;
-  const whole = closed.length <= CLOSED_READ && (d.closed?.nodes ?? []).length < size;
   primeStatuses([...found.keys()], { read });
-  return { rows, found, byTitle: new Set(titled.map((n) => n.number)), cut, whole, blockers: (d.blockers.issues?.nodes ?? []).map((n) => ({ number: n.number })), journal: index.journal };
+  return { rows, found, byTitle: new Set(titled.map((n) => n.number)), cut: null, whole: closed.length <= CLOSED_READ && !searched.full, blockers, journal: index.journal };
 }
 
 /** Never rejects, so no caller has to guard it. */

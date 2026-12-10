@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { readJson } from '../lib/files.mjs';
+import { WINDOW_WAIT } from './gate-row.mjs';
 import { commandPush, levelOf, notify } from './notify.mjs';
 import { QUESTION } from './question-wait.mjs';
 
@@ -15,9 +16,14 @@ const LOCK_STALE_MS = 180_000;
 const LOCK_WAIT_MS = 200_000;
 const LOCK_POLL_MS = 250;
 const KIND_OF = Object.freeze({ new: 'waits', cleared: 'cleared' });
+export const QUIET_LIMIT_MS = 2 * 3600_000;
+/** #1459: the gate's WAIT reasons (train/gate.sh, lease.mjs) the train clears by itself; a reason not named here waits for the owner. */
+const CLEARS_ITSELF = Object.freeze([/^load \S+ \S+ above /, new RegExp(WINDOW_WAIT), /^touches: car #\d+ overlaps a car in progress/, /^lane \S+ is held by /, /^lanes: (train #\d+'s cap of \d+ lanes? is full|another gate is admitting)/, /^runs alone: car #\d+ waits for the lanes/]);
 
 /** @typedef {{ kind: string, train: number, car: number | null, what: string, since: string | null }} Wait */
-/** @typedef {{ told: Record<string, Wait>, pending: { id: string, change: 'new' | 'cleared', first_at: string, tries: number }[], at: string | null, read_at: string | null }} Memory */
+/** @typedef {{ id: string, change: 'new' | 'cleared', first_at: string, tries: number, what?: string, train?: number }} Pending */
+/** @typedef {{ id: string, what: string, first_at: string, tries: number, train?: number }} Unsent */
+/** @typedef {{ told: Record<string, Wait>, pending: Pending[], unsent: Unsent[], quiet: Record<string, { since: string, seen?: string }>, at: string | null, read_at: string | null }} Memory */
 
 /** A go's count of unticked boxes, a gate's reason and a block's words change while the same thing still waits (#1823); a manual step or a refusal is its words. @param {Wait} w */
 export const idOf = (w) => (w.kind === 'go' ? `go:${w.train}` : ['gate', 'blocked'].includes(w.kind) ? `${w.kind}:${w.train}:${w.car ?? ''}` : `${w.kind}:${w.train}:${w.car ?? ''}:${w.what}`);
@@ -29,7 +35,44 @@ export function memoryOf(dir) {
   // #1823: a block told under its words before is not told again.
   const told = Object.fromEntries(Object.entries(kept).map(([id, w]) => [w && typeof w === 'object' ? idOf(w) : id, w]));
   const when = (/** @type {unknown} */ v) => (typeof v === 'string' ? v : null);
-  return { told, pending: Array.isArray(m?.pending) ? m.pending : [], at: when(m?.at), read_at: when(m?.read_at) };
+  const quiet = m?.quiet && typeof m.quiet === 'object' && !Array.isArray(m.quiet) ? m.quiet : {};
+  return { told, pending: Array.isArray(m?.pending) ? m.pending : [], unsent: Array.isArray(m?.unsent) ? m.unsent : [], quiet, at: when(m?.at), read_at: when(m?.read_at) };
+}
+
+/** @param {Wait} w */
+export const clearsItself = (w) => w?.kind === 'gate' && CLEARS_ITSELF.some((re) => re.test(String(w.what ?? '')));
+
+/** #2265: a gate wait told late, as one that clears by itself, that now waits for the owner: told again, as one. @param {Memory} memory */
+const ownsNow = (memory) => (/** @type {Wait} */ w) => w.kind === 'gate' && !clearsItself(w) && /** @type {Wait & { late_ms?: number }} */ (memory.told[idOf(w)])?.late_ms != null;
+
+/**
+ * Pure (#1459): a wait the train clears by itself counts only once its episode has lasted `limitMs`, then as a late one;
+ * the episode's start is the earliest seen, kept while it waits, so a retry or a writer's restart keeps its age. A start
+ * after the wait was last seen is a new episode: a GO came between two writes.
+ * @param {Wait[]} waiting @param {Memory} memory @param {{ nowMs: number, limitMs: number }} o
+ * @returns {{ shown: (Wait & { late_ms?: number })[], quiet: Memory['quiet'], renewed: string[] }}
+ */
+function quietOf(waiting, memory, { nowMs, limitMs }) {
+  /** @type {Memory['quiet']} */
+  const quiet = {};
+  const shown = [];
+  const renewed = [];
+  for (const w of waiting) {
+    const id = idOf(w);
+    if (!clearsItself(w)) {
+      shown.push(w);
+      continue;
+    }
+    const was = memory.quiet[id];
+    const fresh = was != null && Date.parse(String(w.since)) > Date.parse(String(was.seen ?? was.since));
+    if (fresh) renewed.push(id);
+    const starts = [fresh ? null : was?.since, w.since].map((v) => Date.parse(String(v ?? ''))).filter((ms) => Number.isFinite(ms) && ms <= nowMs);
+    const since = Math.min(nowMs, ...starts);
+    quiet[id] = { since: new Date(since).toISOString(), seen: new Date(nowMs).toISOString() };
+    if (nowMs - since >= limitMs) shown.push({ ...w, late_ms: nowMs - since });
+    else if (id in memory.told && !fresh) shown.push(w);
+  }
+  return { shown, quiet, renewed };
 }
 
 /** Pure: what is new against what the owner was told, and what was told and is gone. @param {Wait[]} waiting @param {Memory} memory */
@@ -48,19 +91,23 @@ const short = (/** @type {string} */ t) => {
 };
 /** #1545: a push's first words, a block where a car stopped. @param {Wait[]} ws */
 const wordOf = (ws) => (ws.some((w) => w.kind === 'blocked' || w.kind === 'refused') ? '⛔ BLOCK' : '⏳ DECIDE');
+const ageOf = (/** @type {number} */ ms) => (ms >= 3600_000 ? `${Math.floor(ms / 3600_000)} h` : `${Math.floor(ms / 60_000)} min`);
+const lateOf = (/** @type {Wait & { late_ms: number }} */ w) => `⏳ #${w.train}${w.car ? ` car #${w.car}` : ''} has waited ${ageOf(w.late_ms)} on ${short(String(w.what ?? ''))}`;
 const lineOf = (/** @type {Wait} */ w) => `#${w.train}${w.car ? ` car #${w.car}` : ''} ${w.kind}${w.kind === 'refused' ? ': a refused command stopped it' : `: ${short(String(w.what ?? ''))}`}`;
 
 /**
  * One push per train and change, the train's number first (notify.sh links the first issue named). #994 (the grill's G4): a
  * clearance counts only its own train's waits still left, so one train's push never speaks for another's.
- * @param {Wait[]} fresh @param {Wait[]} cleared @param {Wait[]} waiting every wait now, all trains
+ * @param {(Wait & { late_ms?: number })[]} fresh @param {Wait[]} cleared @param {Wait[]} waiting every wait now, all trains
  */
 export function messagesOf(fresh, cleared, waiting) {
   const trains = (/** @type {Wait[]} */ ws) => [...new Set(ws.map((w) => w.train))];
   const out = [];
   for (const t of trains(fresh)) {
-    const mine = fresh.filter((w) => w.train === t);
-    out.push({ change: /** @type {const} */ ('new'), items: mine, text: [`${wordOf(mine)} #${t} waits for you (${mine.length} new):`, ...mine.map(lineOf)].join('\n') });
+    const mine = fresh.filter((w) => w.train === t && w.late_ms == null);
+    const late = /** @type {(Wait & { late_ms: number })[]} */ (fresh.filter((w) => w.train === t && w.late_ms != null));
+    if (mine.length) out.push({ change: /** @type {const} */ ('new'), items: mine, text: [`${wordOf(mine)} #${t} waits for you (${mine.length} new):`, ...mine.map(lineOf)].join('\n') });
+    if (late.length) out.push({ change: /** @type {const} */ ('new'), items: late, text: late.map(lateOf).join('\n') });
   }
   // #994: what cleared was told in its own push; this one says only that, and what is left of this train, in one line.
   for (const t of trains(cleared)) {
@@ -88,12 +135,29 @@ function undecided(status) {
   return journal.stale === true ? { sent: [], failed: [], decided: false, stale: journal.synced_at ?? true } : null;
 }
 
+/** @param {Memory} memory @param {Wait} w @param {'new' | 'cleared'} change @param {string} at @returns {Pending} */
+function retryOf(memory, w, change, at) {
+  const id = idOf(w);
+  const was = memory.pending.find((p) => p.id === id && p.change === change);
+  return { id, change, first_at: was?.first_at ?? at, tries: (was?.tries ?? 0) + 1, what: lineOf(w), train: w.train };
+}
+
+/**
+ * #2195: a new wait told to no channel, never retried (#836), stays unsent while it waits, until a later send succeeds.
+ * @param {Unsent[]} was @param {Record<string, Wait>} told @param {[boolean | null, { change: string, items: Wait[] }][]} said @param {string} at @returns {Unsent[]}
+ */
+function unsentOf(was, told, said, at) {
+  const kept = said.some(([ok]) => ok === true) ? [] : was.filter((u) => u.id in told);
+  const missed = said.filter(([ok, m]) => ok === null && m.change === 'new').flatMap(([, m]) => m.items);
+  return [...kept, ...missed.map((w) => ({ id: idOf(w), what: lineOf(w), first_at: at, tries: 1, train: w.train }))];
+}
+
 /**
  * Only a snapshot whose journal was read, and is not stale, decides: a carried or empty `waiting` is no clearance. A failed send stays pending
  * and is sent again at the next write, the waiting unchanged or not; only a sent (or channel-less) one is remembered as told.
- * @param {Record<string, any>} snapshot @param {{ dir: string, send?: (message: string, o?: { kind?: string }) => boolean | null, now?: () => Date, hold?: () => void }} o
+ * @param {Record<string, any>} snapshot @param {{ dir: string, send?: (message: string, o?: { kind?: string }) => boolean | null, now?: () => Date, hold?: () => void, quietMs?: number }} o
  */
-export function decide(snapshot, { dir, send = sendPush, now = () => new Date(), hold = () => {} }) {
+export function decide(snapshot, { dir, send = sendPush, now = () => new Date(), hold = () => {}, quietMs = QUIET_LIMIT_MS }) {
   const status = snapshot?.status;
   const unread = undecided(status);
   if (unread) return unread;
@@ -102,7 +166,11 @@ export function decide(snapshot, { dir, send = sendPush, now = () => new Date(),
   // A writer that read the journal before the last decision's reader, and waited for the lock, would undo that decision.
   if (readAt && memory.read_at && readAt < memory.read_at) return { sent: [], failed: [], decided: false };
   // #1857: the dispatcher pushes its own question once (#832), so it is no transition here; it still counts among what is left.
-  const { fresh, cleared: gone } = transitionsOf(status.waiting.filter((/** @type {Wait} */ w) => w?.kind !== QUESTION), memory);
+  const { shown, quiet, renewed } = quietOf(status.waiting.filter((/** @type {Wait} */ w) => w?.kind !== QUESTION), memory, { nowMs: now().getTime(), limitMs: quietMs });
+  memory.told = Object.fromEntries(Object.entries(memory.told).filter(([id]) => !renewed.includes(id)));
+  const { fresh: unseen, cleared: gone } = transitionsOf(shown, memory);
+  // #2265: kept in told until its push goes, so a failed one is retried and its clearance still said.
+  const fresh = [...unseen, ...shown.filter(ownsNow(memory))];
   // An inbox not read hides a refusal only it holds: that is no clearance (#907 C16).
   const cleared = status.sources.inbox?.ok === false ? gone.filter((w) => w.kind !== 'refused' && w.kind !== 'blocked') : gone;
   const at = now().toISOString();
@@ -110,25 +178,40 @@ export function decide(snapshot, { dir, send = sendPush, now = () => new Date(),
   /** @type {Memory['pending']} */
   const pending = [];
   const [sent, failed] = [/** @type {string[]} */ ([]), /** @type {string[]} */ ([])];
-  for (const m of messagesOf(fresh, cleared, status.waiting)) {
+  /** @type {[boolean | null, { change: string, items: Wait[] }][]} */
+  const said = [];
+  for (const m of messagesOf(fresh, cleared, [...shown, ...status.waiting.filter((/** @type {Wait} */ w) => w?.kind === QUESTION)])) {
     hold();
     const ok = send(m.text, { kind: KIND_OF[m.change] });
+    said.push([ok, m]);
     for (const w of m.items) {
       const id = idOf(w);
-      if (ok === false) {
-        const was = memory.pending.find((p) => p.id === id && p.change === m.change);
-        pending.push({ id, change: m.change, first_at: was?.first_at ?? at, tries: (was?.tries ?? 0) + 1 });
-      } else if (m.change === 'new') told[id] = w;
+      if (ok === false) pending.push(retryOf(memory, w, m.change, at));
+      else if (m.change === 'new') told[id] = w;
       else delete told[id];
     }
     (ok === false ? failed : sent).push(m.text);
   }
-  if (sent.length || failed.length || memory.pending.length || readAt !== memory.read_at || !fs.existsSync(path.join(dir, MEMORY_FILE))) {
+  const unsent = unsentOf(memory.unsent, told, said, at);
+  const quietMoved = Object.keys(quiet).length + Object.keys(memory.quiet).length > 0;
+  if (sent.length || failed.length || quietMoved || memory.pending.length + memory.unsent.length || readAt !== memory.read_at || !fs.existsSync(path.join(dir, MEMORY_FILE))) {
     const file = path.join(dir, MEMORY_FILE);
-    fs.writeFileSync(`${file}.tmp`, `${JSON.stringify({ told, pending, at, read_at: readAt ?? memory.read_at }, null, 1)}\n`);
+    fs.writeFileSync(`${file}.tmp`, `${JSON.stringify({ told, pending, unsent, quiet, at, read_at: readAt ?? memory.read_at }, null, 1)}\n`);
     fs.renameSync(`${file}.tmp`, file);
   }
   return { sent, failed, decided: true };
+}
+
+/** #2265: an entry written before its `train` was kept reads it from its id, `kind:train:…`. @param {Pending | Unsent} p */
+export const trainOfEntry = (p) => (Number.isInteger(p.train) ? p.train : Number(String(p.id).split(':')[1]));
+
+/**
+ * #2195: the heartbeat's `!!` lines, one per push not delivered, until a send succeeds; #2265: only `train`'s, where it is named.
+ * @param {string} dir @param {number | null} [train]
+ */
+export function undeliveredOf(dir, train = null) {
+  const { pending, unsent } = memoryOf(dir);
+  return [...pending, ...unsent].filter((p) => train == null || trainOfEntry(p) === train).map((p) => `!! push not delivered: ${p.what ?? p.id} (${p.tries} tries)`);
 }
 
 const pause = (/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms));

@@ -407,12 +407,13 @@ function notSent(warn, error) {
 }
 
 /**
- * Never throws; not sent when this run's row did not land, or the next run would push it again every 10 minutes.
+ * Never throws; not kept when this run's row did not land, or the next run would keep it again every 10 minutes. #1459: the
+ * pause and the resume are journal rows alone; a window wait reaches the phone from the snapshot's notifier, past its limit.
  * @param {{ ok: true, row: Record<string, any> | null, error?: undefined } | { ok: false, error: string, row?: undefined }} previous
  * @param {Record<string, any>} row
- * @param {{ env?: NodeJS.ProcessEnv, remembered?: boolean, placeFile?: string | null, warn?: (line: string) => void, send?: typeof sendPush, journal?: Journal }} [o]
+ * @param {{ env?: NodeJS.ProcessEnv, remembered?: boolean, placeFile?: string | null, warn?: (line: string) => void, journal?: Journal }} [o]
  */
-export async function pushStep(previous, row, { env = process.env, remembered = true, placeFile = null, warn = (line) => process.stderr.write(`${line}\n`), send = sendPush, journal = noticeJournal } = {}) {
+export async function pushStep(previous, row, { env = process.env, remembered = true, placeFile = null, warn = (line) => process.stderr.write(`${line}\n`), journal = noticeJournal } = {}) {
   try {
     if (!previous.ok) {
       warn(`== gate push: not sent (the train's last pause could not be read: ${previous.error}); the verdict stands`);
@@ -424,7 +425,8 @@ export async function pushStep(previous, row, { env = process.env, remembered = 
       warn(`== gate push: not sent (this run's row was not written, so the ${push.kind} could not be remembered): ${push.message}; the verdict stands`);
       return null;
     }
-    return { ...push, sent: noticeOf(push.kind, push.message, row, { env, send, journal, warn }) };
+    notify({ kind: push.kind, train: row.train_issue, car: row.car_issue, text: push.message }, { push: null, journal, level: levelOf(env) });
+    return { ...push, sent: null };
   } catch (error) {
     return notSent(warn, error);
   }

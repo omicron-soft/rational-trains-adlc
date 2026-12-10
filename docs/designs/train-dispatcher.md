@@ -318,8 +318,11 @@ not ready**:
   `**Size:**` line, `about N code lines` (code lines without comments and
   blank lines, the cap the product's `RT_CAR_MAX_CODE_LINES`, 250 by default,
   #801) or `large` with a `The reason:` line under it.
-  No line, a line `carLines` refuses, or `about N` with N over the cap (split the
-  car, or say `large` with the reason) is a ❌; a `large` car is ✅ with its
+  No line, a line `carLines` refuses, or `about N` with N over the cap is a ❌
+  (#2141): at most the split threshold (`RT_CAR_SPLIT_CODE_LINES`, 450 by
+  default, never below the cap), it says to keep the car whole and say `large`
+  with the reason; above it, to split the car, or say `large` on the owner's
+  word. A `large` car is ✅ with its
   reason quoted, so the owner reads it before the go. The gate never reads the size:
   it is judged here, at planning. **Until 2026-11-05 those three are ⚠️**,
   each saying the date it refuses from (`SIZE_ENFORCED` in `plan-lint.mjs`,
@@ -1374,6 +1377,14 @@ row:
   say it: `the weekly window reset` (its reset time
   moved), `Weekly window: ignored, the owner's business decision for this train`, or
   `the 5-hour reserve is now 10%` (fewer lanes, a changed variable).
+- **Since #1459 the pause and the resume are journal rows alone**, never a
+  push: a gate WAIT the train clears by itself (load, overlapping touches, a
+  usage window, a busy lane or the lane cap, a car that runs alone) is a
+  `gate` wait in the snapshot, one per car from its newest gate run, its start
+  `recorded_at - waited_s`; `notify-decisions.mjs` pushes it once, only past 2
+  hours, as `⏳ #940 car #947 has waited 2 h on …`, and clears aloud only what
+  it pushed. A WAIT whose reason it does not recognise still pushes at once as
+  waiting for the owner.
 - **Never** for a load WAIT, a touches WAIT, a lease WAIT, a settings STOP or
   an unreadable window (a 429): those are minutes, not pauses. An unreadable
   window that lasts is the one exception, below.

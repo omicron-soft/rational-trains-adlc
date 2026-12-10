@@ -19,7 +19,7 @@ function fixture(t) {
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const home = path.join(root, 'home');
   fs.mkdirSync(path.join(home, '.config/rt-train'), { recursive: true });
-  const board = { data: { board: { items: { pageInfo: { hasNextPage: false }, nodes: [] } }, open: { issueCount: 0, nodes: [] }, closed: { nodes: [] }, blockers: { issues: { nodes: [] } } } };
+  const board = { data: {} };
   const env = { ...process.env, ...OFF, HOME: home, RT_BOARD_NUMBER: '2', RT_PRODUCT_FACTS: 'on' };
   delete env.WATCHDOG_NOTIFY_CMD;
   const run = (file, args, more = {}) => new Promise((resolve, reject) => {
@@ -29,6 +29,11 @@ function fixture(t) {
       cp.execFileSync = (command, args) => {
         if (command === 'gh' && args[0] === 'project' && args[1] === 'view') return 'PVT_fixture2104';
         if (command === 'gh' && args[0] === 'api' && args[1] === 'graphql') return JSON.stringify(workerData.board);
+        // #2216: readAll over REST, an empty board.
+        const url = command === 'gh' && args[0] === 'api' ? args.find((a, i) => i > 0 && !a.startsWith('-')) || '' : '';
+        if (url.startsWith('search/issues?')) return JSON.stringify(args.includes('--slurp') ? [{ total_count: 0, incomplete_results: false, items: [] }] : { total_count: 0, incomplete_results: false, items: [] });
+        if (/^users\\/[^/]+$/.test(url)) return JSON.stringify({ type: 'User' });
+        if (/projectsV2\\/\\d+\\/(fields|items)\\?|labels=blocks-trains|\\/sub_issues\\?/.test(url)) return '[[]]';
         throw new Error('unexpected external command: ' + command);
       };
       cp.spawnSync = () => { throw new Error('the reader must not start another process'); };

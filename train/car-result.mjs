@@ -12,9 +12,9 @@ import { parseArgs } from 'node:util';
 
 import { withCarIssue } from '../lib/car-issue.mjs';
 import { repoOf } from '../lib/config.mjs';
-import { isInboxName, NotJson, openInbox, PROCESSED, putResult } from '../lib/inbox.mjs';
+import { newestResult, openInbox, putResult } from '../lib/inbox.mjs';
 import { ownProvenance } from '../lib/provenance.mjs';
-import { envelope, fileName, validate } from '../lib/result-file.mjs';
+import { envelope, fileName } from '../lib/result-file.mjs';
 import { REVIEWER_KEYS } from '../lib/reviewers.mjs';
 import { isMainModule, primaryCheckout, REPO_ROOT } from '../lib/settings.mjs';
 import { productRoot, systemPrefix } from '../lib/system-root.mjs';
@@ -110,41 +110,13 @@ export function handBackOf(file) {
   };
 }
 
-/** @param {string} dir */
-function claimed(dir) {
-  try {
-    return fs
-      .readdirSync(path.join(dir, PROCESSED))
-      .filter((n) => isInboxName(n) && n.startsWith(`${KIND}.`))
-      .map((n) => () => JSON.parse(fs.readFileSync(path.join(dir, PROCESSED, n), 'utf8')));
-  } catch (error) {
-    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return [];
-    throw error;
-  }
-}
-
 /**
  * Null when there is none; a non-JSON file is passed over, an unreadable one throws.
  * @param {{ car: number, pr: number, head: string, repo: string, box?: Inbox }} o
  * @returns {Promise<HandBack | null>}
  */
 export async function readResult({ car, pr, head, repo, box = openInbox() }) {
-  const names = (await box.list()).filter((n) => n.startsWith(`${KIND}.`));
-  const readers = [...names.map((n) => () => box.read(n)), ...(box.moves ? claimed(box.where) : [])];
-  /** @type {Envelope | null} */
-  let newest = null;
-  for (const read of readers) {
-    let file;
-    try {
-      file = /** @type {any} */ (await read());
-    } catch (error) {
-      if (error instanceof NotJson || error instanceof SyntaxError) continue;
-      throw error;
-    }
-    const s = file?.subject;
-    if (file?.kind !== KIND || file.repo !== repo || s?.car !== car || s?.pr !== pr || s?.head !== head || validate(file).length) continue;
-    if (!newest || file.produced_at > newest.produced_at) newest = file;
-  }
+  const newest = await newestResult({ box, kind: KIND, match: (f) => f.repo === repo && f.subject?.car === car && f.subject?.pr === pr && f.subject?.head === head });
   return newest && handBackOf(newest);
 }
 

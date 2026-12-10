@@ -12,6 +12,7 @@ import { boardId, boardIdFor, ofThisRepo, onBoard } from '../../train/board-id.m
 import { boardOf, FIELDS, readAll, readFields, readIssues, setOption, setState, STATES } from '../../train/signal.mjs';
 import { config as dispatchConfig, conductorCommand, pause, runTick } from '../../train/dispatch.mjs';
 import { productRoot, systemRoot } from '../../lib/system-root.mjs';
+import { restTrains } from '../../ci/test/fixtures/rest-trains.mjs';
 
 const root = productRoot();
 const SIGNAL = path.join(systemRoot(), 'train/signal.mjs');
@@ -38,20 +39,27 @@ test('#470: the first deployment resolves its board by RT_BOARD_NUMBER, once, as
 
   /** @type {string[]} */
   const queries = [];
+  /** @type {string[]} */
+  const urls = [];
+  const rest = restTrains({ asked: urls });
   /** @param {string[]} args */
   const gh = (args) => {
     const q = String(args.find((a) => a.startsWith('query=')) ?? '');
     assert.notEqual(args[0], 'project', 'the board is resolved before the reads');
+    const answer = rest(args);
+    if (answer != null) return answer;
     queries.push(q);
-    if (q.includes('has:train-state')) return JSON.stringify({ data: { board: { items: { pageInfo: { hasNextPage: false }, nodes: [] } }, open: { issueCount: 0, nodes: [] }, closed: { nodes: [] }, blockers: { issues: { nodes: [] } } } });
     if (q.includes('fields(first: 100)')) return JSON.stringify({ data: { node: { fields: { nodes: [{ id: FIELDS['Train state'], name: 'Train state', options: [{ id: 'o1', name: 'ready' }] }] } } } });
     return '{}';
   };
   readAll({ gh, board: FIRST_BOARD });
   readFields({ gh, board: FIRST_BOARD });
   setOption('item-1', 'Train state', 'ready', { gh, board: FIRST_BOARD });
-  assert.equal(queries.length, 4);
+  assert.equal(queries.length, 3);
   for (const q of queries) assert.ok(q.includes(FIRST_BOARD), q.slice(0, 120));
+  // #2216: readAll reads the board over REST, by this deployment's owner and RT_BOARD_NUMBER.
+  const boardReads = urls.filter((u) => u.includes('/projectsV2/'));
+  assert.deepEqual(boardReads.map((u) => u.split('?')[0]), [`users/${config().repoOwner}/projectsV2/${config().boardNumber}/fields`, `users/${config().repoOwner}/projectsV2/${config().boardNumber}/items`]);
 });
 
 test("#1669: a named deployment resolves its own board by number, once, and never the first deployment's", () => {
@@ -85,12 +93,16 @@ test('#1669: two boards: the vehicles, --set-state and its field go to the named
   const queries = [];
   const fields = [{ id: 'PVTSSF_rd_train_state', name: 'Train state', options: STATES.map((n) => ({ id: `ts-${n}`, name: n })) }];
   let text = '**Kind:** cart\n**Short name:** Dark Theme\n**Version:** 0.1.0.1\n**State:** draft\n';
+  /** @type {string[]} */
+  const urls = [];
+  const rest = restTrains({ asked: urls });
   /** @param {string[]} args @param {string} [input] */
   const gh = (args, input) => {
     if (args[0] === 'issue' && args[1] === 'edit') return (text = String(input)), '';
+    const answer = rest(args);
+    if (answer != null) return answer;
     const q = String(args.find((a) => a.startsWith('query=')) ?? '');
     queries.push(q);
-    if (q.includes('has:train-state')) return JSON.stringify({ data: { board: { items: { pageInfo: { hasNextPage: false }, nodes: [] } }, open: { issueCount: 0, nodes: [] }, closed: { nodes: [] }, blockers: { issues: { nodes: [] } } } });
     if (q.includes('issue(number:')) return JSON.stringify({ data: { repository: { issue: { id: 'I_53', number: 53, title: 'Autopilot train: 🛒 Dark Theme', state: 'OPEN', body: text, projectItems: { nodes: [] }, subIssues: { nodes: [] } } } } });
     if (q.includes('addProjectV2ItemById')) return JSON.stringify({ data: { addProjectV2ItemById: { item: { id: 'item-53' } } } });
     if (q.includes('fields(first: 100)')) return JSON.stringify({ data: { node: { fields: { nodes: fields } } } });
@@ -103,8 +115,10 @@ test('#1669: two boards: the vehicles, --set-state and its field go to the named
   await r.journal;
   assert.equal(r.board, 'put on the board');
   assert.match(text, /^\*\*State:\*\* ready$/m);
-  const boardQueries = queries.filter((q) => /has:train-state|addProjectV2ItemById|fields\(first: 100\)|updateProjectV2ItemFieldValue/.test(q));
-  assert.equal(boardQueries.length, 4, queries.join('\n'));
+  const boardQueries = queries.filter((q) => /addProjectV2ItemById|fields\(first: 100\)|updateProjectV2ItemFieldValue/.test(q));
+  assert.equal(boardQueries.length, 3, queries.join('\n'));
+  // #2216: the vehicles over REST, from this process's board number, never by another board's node id.
+  assert.ok(urls.some((u) => u.startsWith(`users/${config().repoOwner}/projectsV2/${config().boardNumber}/items?q=has:train-state&`)), urls.join('\n'));
   for (const q of boardQueries) {
     assert.ok(q.includes(OWN_BOARD), q.slice(0, 160));
     assert.ok(!q.includes(FIRST_BOARD), "never the first deployment's board");
@@ -210,23 +224,21 @@ test("#1689: a board item of another repository never replaces this repository's
   const theirs = issueOf({ number: 53, repo: OTHER_REPO, body: '**State:** running\n', title: 'Autopilot train: theirs', items: [{ id: 'item-theirs', project: { id: FIRST_BOARD, number: 2 }, fieldValues: valuesOf({ 'Train state': 'running' }) }] });
   const ours = issueOf({ number: 53, body: '**Kind:** cart\n**Version:** 0.1.0.1.\n**State:** ready\n', title: 'Autopilot train: ours' });
   /** @type {string[]} */
-  const queries = [];
+  const urls = [];
+  const rest = restTrains({ board: [theirs], open: [ours], boardNode: FIRST_BOARD, asked: urls });
   /** @param {string[]} args */
-  const gh = (args) => {
-    const q = String(args.find((a) => a.startsWith('query=')) ?? '');
-    queries.push(q);
-    return JSON.stringify({ data: { board: { items: { pageInfo: { hasNextPage: false }, nodes: [{ content: theirs }] } }, open: { issueCount: 1, nodes: [ours] }, closed: { nodes: [] }, blockers: { issues: { nodes: [] } } } });
-  };
+  const gh = (args) => rest(args) ?? assert.fail(`unexpected gh ${args.join(' ')}`);
   const { trains } = readAll({ gh, board: FIRST_BOARD });
   assert.equal(trains.length, 1);
   assert.equal(trains[0].title, 'Autopilot train: ours');
   assert.equal(trains[0].state, 'ready', "this repository's State line, never the other issue's");
   assert.equal(trains[0].foundBy, 'title');
-  assert.ok(queries[0].includes('repository { nameWithOwner }'), 'the query asks for each issue\'s repository');
-  assert.ok(queries[0].includes('project { id number }'), "and each project's id");
+  // #2216: the board's items are read from the board's own REST path, each with its issue's repository.
+  assert.ok(urls.some((u) => /^users\/[^/]+\/projectsV2\/\d+\/items\?q=has:train-state&/.test(u)), urls.join('\n'));
 
   const onBoardToo = { ...ours, repository: { nameWithOwner: REPO.toUpperCase() }, projectItems: { nodes: [{ id: 'item-53', project: { id: FIRST_BOARD, number: 2 }, fieldValues: valuesOf({ 'Train state': 'ready' }) }] } };
-  const kept = readAll({ gh: () => JSON.stringify({ data: { board: { items: { pageInfo: { hasNextPage: false }, nodes: [{ content: theirs }, { content: onBoardToo }] } }, open: { issueCount: 0, nodes: [] }, closed: { nodes: [] }, blockers: { issues: { nodes: [] } } } }), board: FIRST_BOARD }).trains;
+  const both = restTrains({ board: [theirs, onBoardToo], boardNode: FIRST_BOARD });
+  const kept = readAll({ gh: (args) => both(args) ?? assert.fail(`unexpected gh ${args.join(' ')}`), board: FIRST_BOARD }).trains;
   assert.deepEqual(
     kept.map((t) => [t.title, t.foundBy, t.itemId]),
     [['Autopilot train: ours', 'board', 'item-53']],

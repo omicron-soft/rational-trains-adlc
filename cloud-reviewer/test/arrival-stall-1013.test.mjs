@@ -12,6 +12,7 @@ import { FIELDS, isRetrospective, notifyCmd, signal, stateFile, tick, trainOf } 
 import { productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
 import { writeUi } from '../../train/watch/ui-settings.mjs';
 import { OLD_MACHINE_NAMES } from '../../lib/settings.mjs';
+import { restTrains } from '../../ci/test/fixtures/rest-trains.mjs';
 
 const root = productRoot();
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
@@ -151,7 +152,9 @@ function fakeGh(state, log) {
   ];
   return (args, input) => {
     const q = (args.find((a) => String(a).startsWith('query=')) ?? '').slice(6);
-    if (q.includes('has:train-state')) return JSON.stringify({ data: { board: { items: { pageInfo: { hasNextPage: false }, nodes: state.issues().map((content) => ({ content })) } }, open: { nodes: [] }, closed: { nodes: [] }, blockers: { issues: { nodes: [] } } } });
+    // #2216: the board's vehicles over REST.
+    const rest = restTrains({ board: state.issues() })(args);
+    if (rest != null) return rest;
     if (q.includes('fields(first: 100)')) return JSON.stringify({ data: { node: { fields: { nodes: fields } } } });
     if (q.includes('nodes { number state body')) return JSON.stringify({ data: { repository: { issue: { subIssues: { nodes: [] } } } } });
     if (q.includes('issue(number:')) {

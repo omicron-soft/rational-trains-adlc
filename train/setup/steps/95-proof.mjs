@@ -28,7 +28,7 @@ import { goVerdict } from '../../plan-digest.mjs';
 import { qualityOff } from '../../../quality/record.mjs';
 import { next, trainLine, written } from '../../versions.mjs';
 import { AGAIN } from './40-product.mjs';
-import { failedItems } from './90-check.mjs';
+import { failedItems, plainWords } from './90-check.mjs';
 
 const SHORT = PROOF_SHORT;
 export const PAGE = 'docs/rational-trains.md';
@@ -41,6 +41,8 @@ const TICK = "Read the train's issue and tick its go boxes yourself; then run th
 const WIZARD = `node ${systemPrefix()}train/setup/wizard.mjs`;
 const Q = (/** @type {string} */ view) => `\`{{project}}.{{dataset}}.${view}\``;
 const FACTORY = '`/rational-trains:factory` in Claude Code, the Factory Center in your browser';
+/** #2201: the round a green check ends with while the proof is still to come. */
+const CHECKED = 'installed and checked, the proof still to come';
 
 /** Each a stage of STAGES (quality/reviews.mjs), the car's journal events. */
 export const RUNGS = Object.freeze([
@@ -304,13 +306,15 @@ function saidOff(io) {
   }
 }
 
-/** #1187: the install's last word, once the proof train has arrived; #2104: or once the check is green and the proof car declined. @param {import('../wizard.mjs').Io} io @param {number | null} train @param {unknown} version @returns {Line[]} */
-function finale(io, train, version) {
+/** #1187: the install's last word, once the proof train has arrived; #2104, #2201: or at once on a green check, the proof declined or still to come. @param {import('../wizard.mjs').Io} io @param {{ train?: number, version?: unknown, riding?: number }} [o] @returns {Line[]} */
+function finale(io, { train, version, riding } = {}) {
   const rt = systemPrefix();
   const at = minutesOf(SCHEDULE).map((m) => `:${String(m).padStart(2, '0')}`).join(', ');
   const off = saidOff(io);
   const texts = [
-    train == null ? '🎉 Congratulations: Rational Trains is installed and checked' : `🎉 Congratulations: Rational Trains is installed and proved. Train ${train} arrived${version ? `, version ${version} released` : ''}`,
+    train == null
+      ? `🎉 Congratulations: Rational Trains is installed and checked${riding ? `. The proof train ${riding} still rides: \`${WIZARD} --only proof\` says it proved once it arrives` : ''}`
+      : `🎉 Congratulations: Rational Trains is installed and proved. Train ${train} arrived${version ? `, version ${version} released` : ''}`,
     `Now running on this machine: the trains' schedule (${at}, every hour) and the watchdog that guards it, both green in the check; \`tw\` shows every train`,
     `Every train on one page, with what waits for you and their quality: ${FACTORY}`,
     `Your next step: install the code analysers (\`node ${rt}train/analysers.mjs\` prints the commands), so the trains set the baselines across your whole repository and hold them as ratchets from the next train on; without them the trains skip those checks`,
@@ -364,6 +368,10 @@ function startNow(now) {
 export function proofStep({ read, check = async (root) => failedItems(await checkDeployment(defaultIo({ root }))), now = () => new Date() } = {}) {
   /** @type {WeakMap<object, string>} */
   const outs = new WeakMap();
+  /** The runs whose reading printed the checked finale: a reading after the run's commands says it no more (#2201). @type {WeakSet<object>} */
+  const finished = new WeakSet();
+  /** @param {object} facts @param {import('../wizard.mjs').Io} io @param {number} [riding] @returns {Line[]} */
+  const checkedOnce = (facts, io, riding) => (finished.has(facts) ? [] : (finished.add(facts), finale(io, { riding })));
   /** @param {object} facts @param {Record<string, unknown>} answers @param {import('../wizard.mjs').Io} io @param {boolean} [again] @returns {import('../wizard.mjs').Applied} */
   function reading(facts, answers, io, again = false) {
     try {
@@ -387,14 +395,14 @@ export function proofStep({ read, check = async (root) => failedItems(await chec
     if (!row) {
       if (![true, 'yes'].includes(/** @type {any} */ (answers.car))) {
         say(MARK.notMine, `the proof car: no, so nothing is filed; \`${WIZARD} --only proof\` asks again`);
-        return { lines: [...lines, ...finale(io, null, null)], status: 0, commands };
+        return { lines: [...lines, ...finale(io)], status: 0, commands };
       }
       if (!system) return say(MARK.bad, `your product's folder holds no copy of Rational Trains to file the proof car with: \`node <a copy of Rational Trains>/train/setup/bootstrap.mjs --root <your product's folder>\` puts one there, ${AGAIN}`), { lines, status: 1, commands };
       const out = path.join(os.tmpdir(), `rt-proof-${randomUUID()}.json`);
       outs.set(facts, out);
       say('', `files in your repository the car "${CAR_TITLE}" and its train "Autopilot train: ${SHORT} <version> (#<the car>)", the car its one sub-issue and every go box unticked; then records the train as a draft and checks its make-up`);
       commands.push({ id: 'file', kind: 'yes', argv: [process.execPath, path.join(system, 'train', 'setup', 'steps', path.basename(SELF)), '--file', '--out', out], why: 'the proof car and its train, in your repository', timeoutMs: 10 * 60_000 });
-      return { lines, status: 1, commands };
+      return { lines: [...lines, ...checkedOnce(facts, io)], status: 1, commands, stage: CHECKED };
     }
     const train = Number(row.train_issue);
     /** @type {Map<string, string>} */
@@ -423,8 +431,8 @@ export function proofStep({ read, check = async (root) => failedItems(await chec
     if (car) lines.push(...carRungs(journal, car));
     const arrived = ['arrived', 'closed'].includes(row.state);
     say(arrived ? MARK.ok : WAIT, arrived ? 'proved: the train has arrived' : 'not proved yet: it is, once the train has arrived');
-    lines.push(...(arrived ? finale(io, train, row.version) : watchIt(io, train)));
-    return { lines, status: arrived ? 0 : 1, commands };
+    if (arrived) return { lines: [...lines, ...finale(io, { train, version: row.version })], status: 0, commands };
+    return { lines: [...lines, ...checkedOnce(facts, io, train), ...watchIt(io, train)], status: 1, commands, stage: CHECKED };
   }
   return {
     id: 'proof',
@@ -434,8 +442,11 @@ export function proofStep({ read, check = async (root) => failedItems(await chec
     apply: async (facts, answers, io, ctx) => {
       if (io.dryRun) return { lines: [{ mark: MARK.notMine, text: 'not offered in a dry run: the check does not run in one' }], status: 0, commands: [] };
       const ran = ctx.done?.check;
-      const red = ran ? ran.status !== 0 || ran.bad.length > 0 : (await check(io.root)).length > 0;
-      if (red) return { lines: [{ mark: MARK.notMine, text: 'not offered while the check reports a ❌' }], status: 0, commands: [] };
+      const red = ran ? ran.bad.map((text) => text.split(': ')[0]) : (await check(io.root)).map((f) => plainWords(f.label));
+      if (red.length || (ran && ran.status !== 0)) {
+        const fix = ran ? 'the check above says what fixes each; run the wizard again once it reads green' : `\`${WIZARD} --only check\` says what fixes each, then \`${WIZARD} --only proof\` again`;
+        return { lines: [{ mark: MARK.notMine, text: `not offered while the check reports a ❌${red.length ? ` (${red.join('; ')})` : ''}, so no finale yet: ${fix}` }], status: 0, commands: [] };
+      }
       return reading(facts, answers, io);
     },
     after: (facts, io) => {
@@ -451,8 +462,10 @@ export function proofStep({ read, check = async (root) => failedItems(await chec
       if (got.error) lines.push({ mark: MARK.bad, text: got.error });
       if (got.lint) lines.push({ mark: got.lint.ok ? MARK.ok : MARK.bad, text: `the train's make-up check: ${got.lint.line}` }, ...(got.lint.warnings ?? []).map((/** @type {string} */ w) => ({ mark: MARK.warn, text: warningLine(w) })));
       if (got.lint?.ok) lines.push(settled(io, systemIn(io.root), now()), { mark: WAIT, text: TICK });
+      const ended = got.train && got.lint?.ok && !got.error;
+      if (ended) lines.push(...checkedOnce(facts, io, got.train));
       if (got.train) lines.push(...watchIt(io, got.train));
-      return { lines, status: 1, commands: [] };
+      return { lines, status: 1, commands: [], ...(ended ? { stage: CHECKED } : {}) };
     },
   };
 }

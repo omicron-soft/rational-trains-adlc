@@ -84,16 +84,18 @@ test('#1196: an unknown memory sends nothing, a refused push says so', async () 
   assert.equal(r, null);
   assert.deepEqual(sent, []);
   assert.match(said[0], /^== gate push: not sent \(the train's last pause could not be read: gate_runs: 503\); the verdict stands$/);
-  const refused = await pushStep({ ok: true, row: null }, row('WAIT', WEEKLY_WAIT), { env, warn: (l) => said.push(l), send });
-  assert.equal(refused.sent, false);
-  assert.match(said[1], /^== gate push: not delivered \(exit 1\): ⏸️ #940 paused: weekly 50% < 10% reserve/);
-  assert.equal(await pushStep({ ok: true, row: null }, row('WAIT', WEEKLY_WAIT), { env, remembered: false, warn: (l) => said.push(l), send }), null);
-  assert.equal(sent.length, 1, 'nothing sent for a run that is not remembered');
-  assert.match(said[2], /^== gate push: not sent \(this run's row was not written, so the pause could not be remembered\): ⏸️ #940 paused/);
-  assert.equal(await pushStep({ ok: true, row: row('GO') }, row('GO'), { env, remembered: false, warn: (l) => said.push(l), send }), null);
-  assert.equal(said.length, 3, 'no push due: nothing said');
-  assert.equal((await pushStep({ ok: true, row: null }, row('WAIT', WEEKLY_WAIT), { env: {}, warn: (l) => said.push(l), send })).sent, false);
-  assert.deepEqual([sent.length, said.length], [1, 3], 'no channel: the notice goes to the journal alone, never to send, and nothing is said (#1272)');
+  const kept = [];
+  const journal = (rows) => kept.push(...rows);
+  const paused = await pushStep({ ok: true, row: null }, row('WAIT', WEEKLY_WAIT), { env, warn: (l) => said.push(l), send, journal });
+  assert.deepEqual([paused.kind, paused.sent, sent.length], ['pause', null, 0], '#1459: the pause is a journal row alone, never a push');
+  assert.match(kept[0].text, /^⏸️ #940 paused: weekly 50% < 10% reserve/);
+  assert.equal(await pushStep({ ok: true, row: null }, row('WAIT', WEEKLY_WAIT), { env, remembered: false, warn: (l) => said.push(l), send, journal }), null);
+  assert.equal(kept.length, 1, 'nothing kept for a run that is not remembered');
+  assert.match(said[1], /^== gate push: not sent \(this run's row was not written, so the pause could not be remembered\): ⏸️ #940 paused/);
+  assert.equal(await pushStep({ ok: true, row: row('GO') }, row('GO'), { env, remembered: false, warn: (l) => said.push(l), send, journal }), null);
+  assert.equal(said.length, 2, 'no notice due: nothing said');
+  assert.equal((await pushStep({ ok: true, row: null }, row('WAIT', WEEKLY_WAIT), { env: {}, warn: (l) => said.push(l), send, journal })).sent, null);
+  assert.deepEqual([sent.length, said.length, kept.length], [0, 2, 2], 'no channel: the notice goes to the journal alone, never to send, and nothing is said (#1272)');
   assert.deepEqual(await readPrevious(940, { env: { RT_QUALITY_OFF: '1' }, read: () => assert.fail('the journal is off: nothing is read') }), { ok: false, error: 'the journal is off (RT_QUALITY_OFF=1), so the last pause is not known' });
   assert.equal((await readPrevious(940, { env: {}, read: async () => [{ verdict: 'GO' }] })).row.verdict, 'GO');
   assert.equal((await readPrevious(940, { env: {}, read: async () => [] })).row, null, 'no row: the first pause pushes');
@@ -213,7 +215,7 @@ function standIns(extra = []) {
 }
 const lastLine = (r) => r.stdout.trim().split('\n').at(-1);
 
-test('#1196: gate.sh pushes the pause once and the resume once', () => {
+test('#1459: gate.sh keeps the pause and the resume off the phone', () => {
   const s = standIns();
   try {
     const gate = (car, extra = {}, train = '940') => spawnSync('bash', [GATE, '--train', train, '--car', String(car)], { env: { ...s.env, ...extra }, encoding: 'utf8' });
@@ -221,37 +223,14 @@ test('#1196: gate.sh pushes the pause once and the resume once', () => {
     const w1 = gate(947, low);
     assert.deepEqual([w1.status, lastLine(w1)], [2, 'GATE: WAIT (<12% of the weekly window left, resets test)']);
     assert.equal(w1.stdout.split('\n')[0], 'reserves: 5-hour 10%, weekly 12%', 'the reserves, from their variables, first');
-    assert.deepEqual(s.pushes(), ['⏸️ #940 paused: weekly 8% < 12% reserve, resets at a time the endpoint did not give; car #947 waits, and the gate is run again every 10 minutes']);
-    assert.match(w1.stderr, /== gate push: sent: ⏸️ #940 paused/);
+    assert.doesNotMatch(w1.stderr, /gate push: sent/);
     assert.equal(gate(947, low).status, 2);
-    assert.equal(gate(947, { GATE_LEFT_PCT: '?' }).status, 2, 'usage unreadable (a 429)');
     assert.equal(gate(947, { GATE_LOADAVG: '7.5 7.5 7.5' }).status, 2, 'the load ceiling');
-    assert.equal(s.pushes().length, 1, 'two window WAITs, a 429 and a load WAIT: one push');
-
     const go = gate(947);
     assert.deepEqual([go.status, lastLine(go)], [0, 'GATE: GO']);
-    assert.deepEqual(s.pushes().slice(1), ['▶️ #940 resumed: car 2/3 #947 started (the weekly reserve is now 10%)']);
-    assert.equal(gate(948).status, 0);
-    assert.equal(s.pushes().length, 2, 'the resume once');
-
     assert.equal(gate(957, { GATE_LEFT_PCT: '5' }, '941').status, 2);
-    assert.match(s.pushes()[2], /^⏸️ #941 paused: 5-hour 5% < 10% reserve, resets/);
     assert.equal(gate(957, { GATE_WEEKLY_LEFT_PCT: '3' }, '941').status, 0, 'weekly 3%, ignored by its line: GO');
-    assert.equal(s.pushes()[3], '▶️ #941 resumed: car 2/3 #957 started');
-    assert.equal(gate(958, { GATE_LEFT_PCT: '5' }, '941').status, 2);
-    const { GATE_SETTINGS_STAND_IN, ...bare } = s.env;
-    void GATE_SETTINGS_STAND_IN;
-    assert.equal(spawnSync('bash', [GATE, '--train', '941', '--car', '958'], { env: bare, encoding: 'utf8' }).status, 0);
-    assert.equal(s.pushes()[5], '▶️ #941 resumed: car #958 started');
-
-    const refused = { WATCHDOG_NOTIFY_CMD: path.join(s.bin, 'refuse') };
-    const w2 = gate(947, { ...low, ...refused });
-    assert.deepEqual([w2.status, lastLine(w2)], [2, 'GATE: WAIT (<12% of the weekly window left, resets test)']);
-    assert.match(w2.stderr, /== gate push: not delivered \(exit 1\): ⏸️ #940 paused/);
-    const check = spawnSync('bash', [GATE, '--check'], { env: { ...s.env, ...low }, encoding: 'utf8' });
-    assert.equal(check.status, 2);
-    assert.equal(s.pushes().length, 6);
-    assert.doesNotMatch(check.stderr, /gate push/);
+    assert.deepEqual(s.pushes(), [], 'a window wait reaches the phone from the snapshot past its limit, never from the gate');
   } finally {
     s.done();
   }
@@ -263,7 +242,6 @@ test('#269: the push command reaches the writer in its environment and in no arg
   try {
     const wait = spawnSync('bash', [GATE, '--train', '940', '--car', '947'], { env: { ...s.env, GATE_WEEKLY_LEFT_PCT: '8', GATE_WEEKLY_RESERVE_PCT: '12' }, encoding: 'utf8' });
     assert.equal(wait.status, 2, wait.stderr);
-    assert.equal(s.pushes().length, 1, 'the writer pushed with it');
     const said = (f) => fs.readFileSync(path.join(s.bin, f), 'utf8').trim().split('\n');
     assert.deepEqual(said('env'), [s.env.WATCHDOG_NOTIFY_CMD]);
     assert.ok(said('argv').some((l) => l.includes('gate-row.mjs')));

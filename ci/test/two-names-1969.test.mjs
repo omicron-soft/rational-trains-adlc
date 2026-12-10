@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { itemPlace } from '../../lib/boundary.mjs';
 import { systemRepo } from '../../lib/product.mjs';
 import { ENV_FILE, loadSettings, PRODUCT_FILE } from '../../lib/settings.mjs';
-import { COPY_FILE, FACTORY_REPO, PUBLIC_SOURCE, SYSTEM_FOLDER, systemRoot } from '../../lib/system-root.mjs';
+import { COPY_FILE, FACTORY_REPO, OLD_PUBLIC_SOURCES, PUBLIC_SOURCE, SYSTEM_FOLDER, systemRoot } from '../../lib/system-root.mjs';
 import { ledgerFile, MIGRATIONS, moveSources, readLedger, sourceMoves } from '../../lib/update-migrations.mjs';
 import { DEFAULT_SOURCE } from '../../train/setup/bootstrap.mjs';
 import { catalog, CLAUDE_SETTINGS } from '../../train/setup/plugin-settings.mjs';
@@ -25,6 +25,8 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'two-names-1969-'));
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
 for (const k of ['GIT_AUTHOR', 'GIT_COMMITTER']) Object.assign(process.env, { [`${k}_NAME`]: 't', [`${k}_EMAIL`]: 't@t' });
 const [OLD, NEW] = ['0.7.47', '0.8.0'];
+// #2197: the public source's name in 0.8.0, which this release's update moves on
+const PUBLIC_0_8_0 = OLD_PUBLIC_SOURCES[0];
 const CAT = catalog();
 const read = (/** @type {string} */ f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null);
 const git = (/** @type {string} */ cwd, /** @type {string[]} */ ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -72,7 +74,7 @@ test('[1969-bf0bec] every reader of the two names is listed with its side, and o
     const names = ['FACTORY_REPO', 'PUBLIC_SOURCE'].filter((n) => new RegExp(`(?<![\\w$])${n}(?![\\w$])`).test(text));
     if (names.length) found[rel] = names;
     if (/(?<![\w$])SYSTEM_REPO(?![\w$])/.test(text)) old.push(rel);
-    if (text.includes(FACTORY_REPO)) written.push(rel);
+    if (OLD_PUBLIC_SOURCES.reduce((t, name) => t.split(`'${name}'`).join(''), text).includes(FACTORY_REPO)) written.push(rel);
   }
   assert.deepEqual(old, [], 'SYSTEM_REPO names neither side: take FACTORY_REPO or PUBLIC_SOURCE');
   assert.deepEqual(written, [], 'a repository is named in lib/system-root.mjs alone');
@@ -81,7 +83,7 @@ test('[1969-bf0bec] every reader of the two names is listed with its side, and o
   for (const [rel, side] of Object.entries(SIDES)) assert.deepEqual(found[rel], NAMES[/** @type {keyof typeof NAMES} */ (side)], `${rel} reads the ${side} side`);
   const page = String(read(path.join(ROOT, 'docs/designs/rational-trains-boundary.md')));
   for (const rel of Object.keys(SIDES)) assert.ok(page.includes(`\`${rel}\``), `${rel}: the boundary page's table names it`);
-  assert.deepEqual([FACTORY_REPO, PUBLIC_SOURCE, DEFAULT_SOURCE], ['omicron-soft/rational-trains', 'omicron-soft/rational-trains-adlc', PUBLIC_SOURCE], 'a new installation lays its copy from the public source');
+  assert.deepEqual([FACTORY_REPO, PUBLIC_SOURCE, DEFAULT_SOURCE], ['omicron-soft/rational-trains', 'rational-delivery/rational-trains', PUBLIC_SOURCE], 'a new installation lays its copy from the public source');
 });
 
 /** A copy-holding product at `version` recorded from `source`, its plugin pinned there. @param {string} tag @param {{ source?: string, product?: string, version?: string }} [o] */
@@ -109,26 +111,26 @@ const tagsGh = (tags) => (/** @type {string[]} */ args) => {
 
 // protects: [1969-a03cd7] an update that leaves an installed copy or its marketplace on the factory, moves them twice, moves a fork, or stops taking --source of the factory
 test('[1969-a03cd7] the update across 0.8.0 moves the record and the marketplace to the public source, once; --source still takes the factory', () => {
-  assert.deepEqual(sourceMoves(OLD, NEW), [[FACTORY_REPO, PUBLIC_SOURCE]]);
+  assert.deepEqual(sourceMoves(OLD, NEW), [[FACTORY_REPO, PUBLIC_0_8_0]]);
   assert.deepEqual([sourceMoves(NEW, '0.8.1'), sourceMoves('0.7.46', OLD)], [[], []], 'only the update that crosses 0.8.0');
   assert.ok(MIGRATIONS.some((e) => e.version === NEW && e.source), 'the move is a migration entry of 0.8.0');
   const f = fixture('across');
   const r = settle(f);
-  assert.deepEqual([sourceOf(f.root), marketOf(f.root)], [PUBLIC_SOURCE, { source: 'github', repo: PUBLIC_SOURCE, ref: `v${NEW}` }], 'the record, and the marketplace at the pin');
+  assert.deepEqual([sourceOf(f.root), marketOf(f.root)], [PUBLIC_0_8_0, { source: 'github', repo: PUBLIC_0_8_0, ref: `v${NEW}` }], 'the record, and the marketplace at the pin');
   assert.ok([COPY_FILE, CLAUDE_SETTINGS].every((file) => r.files.includes(file)), 'both ride the update\'s PR');
-  assert.ok(r.steps.includes(`${COPY_FILE}: its source moved to ${PUBLIC_SOURCE} (was ${FACTORY_REPO})`), r.steps.join('\n'));
+  assert.ok(r.steps.includes(`${COPY_FILE}: its source moved to ${PUBLIC_0_8_0} (was ${FACTORY_REPO})`), r.steps.join('\n'));
   const record = read(path.join(f.root, COPY_FILE));
   assert.deepEqual(moveSources(f.root, sourceMoves(OLD, NEW)), { files: [], steps: [] }, 'once: a second pass moves nothing');
   fs.writeFileSync(path.join(f.root, SYSTEM_FOLDER, 'VERSION'), `${NEW}\n`);
   const later = settle(f, NEW, '0.8.1');
-  assert.deepEqual([read(path.join(f.root, COPY_FILE)), later.files.includes(COPY_FILE), marketOf(f.root).repo], [record, false, PUBLIC_SOURCE], 'a later update moves nothing');
+  assert.deepEqual([read(path.join(f.root, COPY_FILE)), later.files.includes(COPY_FILE), marketOf(f.root).repo], [record, false, PUBLIC_0_8_0], 'a later update moves nothing');
   const fork = fixture('fork', { source: 'example-owner/example-system' });
   settle(fork);
   assert.deepEqual([sourceOf(fork.root), marketOf(fork.root).repo], ['example-owner/example-system', 'example-owner/example-system'], "another repository's copy stays");
 
-  const gh = tagsGh({ [FACTORY_REPO]: [OLD, NEW, '0.8.1'], [PUBLIC_SOURCE]: [NEW] });
+  const gh = tagsGh({ [FACTORY_REPO]: [OLD, NEW, '0.8.1'], [PUBLIC_0_8_0]: [NEW] });
   assert.deepEqual([whereItStands({ root: f.root, gh, source: FACTORY_REPO, env: f.env }).source, whereItStands({ root: f.root, gh, source: FACTORY_REPO, env: f.env }).latest], [FACTORY_REPO, '0.8.1'], '--source of the factory reads its tags');
-  assert.equal(whereItStands({ root: f.root, gh, env: f.env }).source, PUBLIC_SOURCE, 'with none named, the record');
+  assert.equal(whereItStands({ root: f.root, gh, env: f.env }).source, PUBLIC_0_8_0, 'with none named, the record');
   const back = whereItStands({ root: f.root, gh, to: OLD, env: f.env });
   assert.deepEqual([back.source, back.down, back.to], [FACTORY_REPO, true, OLD], 'a rollback below the move goes through the factory, no --source asked');
 });
@@ -173,7 +175,7 @@ const release = (version, entries) => {
   git(SYSTEM, 'tag', '-a', `v${version}`, '-m', version);
 };
 release(OLD, []);
-release(NEW, [{ version: NEW, settings: { renamed: [[RENAMED, AS]], removed: [] }, machine: [] }, { version: NEW, settings: { renamed: [], removed: [] }, machine: [], source: [FACTORY_REPO, PUBLIC_SOURCE] }]);
+release(NEW, [{ version: NEW, settings: { renamed: [[RENAMED, AS]], removed: [] }, machine: [] }, { version: NEW, settings: { renamed: [], removed: [] }, machine: [], source: [FACTORY_REPO, PUBLIC_0_8_0] }]);
 
 const PRODUCT_URL = 'https://github.com/example-owner/example-product.git';
 const ORIGIN = path.join(dir, 'origin.git');
@@ -208,7 +210,7 @@ function product() {
 /** The factory holds both releases, the public source only the new one; a PR merges into the bare origin. @param {ReturnType<typeof product>} p */
 function github(p) {
   const g = { merged: false, head: '', tags: /** @type {string[]} */ ([]) };
-  const tags = { [FACTORY_REPO]: [`v${OLD}`, `v${NEW}`], [PUBLIC_SOURCE]: [`v${NEW}`] };
+  const tags = { [FACTORY_REPO]: [`v${OLD}`, `v${NEW}`], [PUBLIC_0_8_0]: [`v${NEW}`] };
   g.gh = (/** @type {string[]} */ args) => {
     const url = args.find((a) => a.startsWith('repos/'));
     const repo = Object.keys(tags).find((r) => url === `repos/${r}/git/matching-refs/tags/v`);
@@ -261,7 +263,7 @@ test('[1969-a03cd7] factory 0.7.47 → public 0.8.0 → factory 0.7.47: the reco
   const p = product();
   const up = await go(p, github(p), `v${NEW}`);
   assert.equal(up.code, 0, up.text);
-  assert.deepEqual(onMain(p), { version: NEW, source: PUBLIC_SOURCE, market: { source: 'github', repo: PUBLIC_SOURCE, ref: `v${NEW}` } }, up.text);
+  assert.deepEqual(onMain(p), { version: NEW, source: PUBLIC_0_8_0, market: { source: 'github', repo: PUBLIC_0_8_0, ref: `v${NEW}` } }, up.text);
   assert.equal(read(path.join(p.repo, ENV_FILE)), ENV_TEXT.replace(`${RENAMED}=`, `${AS}=`), up.text);
   git(p.repo, 'pull', '-q', '--ff-only', 'origin', 'main');
 
@@ -272,7 +274,7 @@ test('[1969-a03cd7] factory 0.7.47 → public 0.8.0 → factory 0.7.47: the reco
   assert.deepEqual(onMain(p), { version: OLD, source: FACTORY_REPO, market: { source: 'github', repo: FACTORY_REPO, ref: `v${OLD}` } }, down.text);
   assert.equal(read(path.join(p.repo, ENV_FILE)), ENV_TEXT, 'the migrated settings, byte for byte');
   assert.equal(readLedger(ledgerFile(p.home, null)).migrated, OLD, down.text);
-  assert.ok(down.text.includes(`the rollback's source: ${CLAUDE_SETTINGS}: ${CAT.marketplace} moved to ${FACTORY_REPO} (was ${PUBLIC_SOURCE})`), down.text);
+  assert.ok(down.text.includes(`the rollback's source: ${CLAUDE_SETTINGS}: ${CAT.marketplace} moved to ${FACTORY_REPO} (was ${PUBLIC_0_8_0})`), down.text);
   const [teammates, left] = down.text.split('What your teammates do:\n')[1]?.split('What is left for you:\n') ?? [];
   assert.ok(teammates?.includes(`claude plugin marketplace add ${FACTORY_REPO}@v${OLD}`), `#2073: a teammate's plugin moves back by hand on their own machine: ${down.text}`);
   assert.equal(left?.trim(), 'nothing', `nothing for a person on this machine: ${down.text}`);

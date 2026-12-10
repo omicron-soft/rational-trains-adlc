@@ -1,6 +1,6 @@
 ---
 name: train-groom
-description: Form an autopilot train (or a 🛒 cart, or a 🚑💉 Ambulance) of this repo from a list of issues, to the templates' format, with every value and element the tools read, and accept its make-up before the go. (1) Read the cars and make each one ready (one side label, priority, milestone, board Status, its developer effort with a reason, its touches from the code), (2) take the next free version, (3) write the control issue's body from the template as written, with the head lines, the plan table and the manual tail, (4) check the draft, (5) file it, link the cars as sub-issues, form it as `draft`, put it on Train Guard, (6) check it reads to Train Guard as meant, (7) show the owner what was filled and ask for their go, (8) accept it: the make-up lint (`plan-lint.mjs --post`) on the train issue until every item is ✅, (9) grill it: an independent read of the plan against the code (Codex, or a fresh session of the same model at high), only verified edits applied. Use when the owner writes "сформируй поезд", "собери поезд", "груминг", "причеши поезд", "оформи телегу", "сделай тележку", "сформируй скорую", "form a train", "groom", or "train-groom"; and for the acceptance alone when they write "осмотр состава", "финальный осмотр", "проверь поезд", "готов ли поезд", "комплектность", "конфликты вагонов", "приёмка поезда", "перед го", "can we go", "is the train ready", "check the make-up". Any request to form, extend (add a car to) or give the go to a train runs the acceptance too. It never ticks a go box: the go is the owner's.
+description: Form an autopilot train (or a 🛒 cart, or a 🚑💉 Ambulance) of this repo from a list of issues, to the templates' format, with every value and element the tools read, and accept its make-up before the go. (1) Read the cars and make each one ready (one side label, priority, milestone, board Status, its developer effort with a reason, its touches from the code), (2) take the next free version, (3) write the control issue's body from the template as written, with the head lines, the plan table and the manual tail, (4) check the draft, (5) file it, link the cars as sub-issues, form it as `draft`, put it on Train Guard, (6) check it reads to Train Guard as meant, (7) show the owner what was filled and ask for their go, (8) accept it: the make-up lint (`plan-lint.mjs --post`) on the train issue until every item is ✅, (9) grill it: an independent read of the plan against the code (Codex, or a fresh session of the same model at high), only verified edits applied. Use when the owner writes "сформируй поезд", "собери поезд", "груминг", "причеши поезд", "оформи телегу", "сделай тележку", "сформируй скорую", "form a train", "groom", or "train-groom"; and for the acceptance alone when they write "осмотр состава", "финальный осмотр", "проверь поезд", "готов ли поезд", "комплектность", "конфликты вагонов", "приёмка поезда", "перед го", "can we go", "is the train ready", "check the make-up". Any request to form, extend (add a car to) or give the go to a train runs the acceptance too, and any later change to a plan its grill again. It ticks a go box only on the owner's direct instruction, after a green make-up: the go is the owner's.
 ---
 
 # train-groom: a train is formed from a list of issues, and every line the tools read is filled
@@ -61,11 +61,12 @@ GitHub (issues, comments, the train's body) is in **English**.
 
 ## What this skill never does
 
-- **It never ticks a go box.** The boxes of "Before the start: the owner's
-  go" are the dispatcher's only authority to start a conductor, and they are
-  the owner's. The skill ends with the question (step 7). Not on their word in
-  chat either: they tick them themselves, and only then does the train move to
-  `ready`.
+- **It never ticks a go box on its own.** The boxes of "Before the start:
+  the owner's go" are the dispatcher's only authority to start a conductor,
+  and they are the owner's: by default the owner ticks them on the issue, and
+  the skill ends with the question (step 7). It ticks them only on the owner's
+  direct instruction in its own conversation, as "When the owner says go"
+  (step 8) says, and only then does the train move to `ready`.
 - **It never writes `**Weekly window:**`, `**Developer model:**` or
   `**Conductor model:**`** unless the owner said so for this train, in their
   words. They are the owner's business decisions; the template keeps them in
@@ -74,7 +75,8 @@ GitHub (issues, comments, the train's body) is in **English**.
   before every car", "The mobile sweep before close-out", "What's new" and the
   "Rules" go in **as written** (`gh issue create` bypasses templates, which is
   how they got lost). A change to one is made in the template first, on
-  the owner's word.
+  the owner's word. At the go only the Authority's date is filled and, where a
+  session ticked the boxes, the owner's words recorded under its heading.
 - **It never forms a train where a car has no side label or both** (step 4's
   check holds it), and never labels a car twice: a car whose touches land on
   both sides wants splitting.
@@ -214,25 +216,29 @@ plan:
   `about 0 code lines (docs only)`). **A car is whole, connected and
   finished** (#801): one change that stands on its own, is reviewed whole,
   and leaves nothing half-done. The cap guards that rule and never replaces
-  it: **a car expected to change more than the product's cap,
-  `RT_CAR_MAX_CODE_LINES` (250 by default), code lines without comments is
-  split before the train is formed**, into cars that each stand on their own
-  (one issue each, every point above, `depends on` between them where one
-  needs the other). **A split that would leave two halves that cannot stand
-  alone is wrong**: that car stays whole and goes to the owner in step 7,
-  whose word makes it `large`. Otherwise its line says `large` with the
-  reason on the line below it:
+  it (#2141, the owner's rule of 2026-11-09 and 2026-12-06):
+  - **A car expected to change more than the product's cap,
+    `RT_CAR_MAX_CODE_LINES` (250 by default), code lines without comments
+    stays whole and says `large`**, with the reason on the line below it;
+  - **A split is the default only above the split threshold,
+    `RT_CAR_SPLIT_CODE_LINES` (450 by default, never below the cap)**: such a
+    car is split before the train is formed, into cars that each stand on
+    their own (one issue each, every point above, `depends on` between them
+    where one needs the other);
+  - **A split that would leave two halves that cannot stand alone is
+    wrong**: above the threshold, that car stays whole and goes to the owner
+    in step 7, whose word makes it `large`; so does a change that is one move
+    or one mechanical rewrite (a codemod, a file move, a generated migration
+    of many call sites), its reason saying so.
 
   ```markdown
   **Size:** large
 
-  The reason: a codemod over 60 files; its renames count 0 anyway.
+  The reason: kept whole on purpose, one connected and finished change.
   ```
 
-  Only a change that is one move or one mechanical rewrite earns it (a
-  codemod, a file move, a generated migration of many call sites). **A split
-  or a move estimates its moved lines once** (#1730): code moved from one
-  file to another counts its added side only, as the car report and
+  **A split or a move estimates its moved lines once** (#1730): code moved
+  from one file to another counts its added side only, as the car report and
   `v_pr_size` count it (blocks of 3 or more code lines, whitespace aside);
   one still over the cap after that carries `large` with the reason `a move`.
   The car report marks a car over the cap large and records the cap on the
@@ -593,15 +599,17 @@ says the train will run without a conductor, and who stands in for it.
 signal's `== checks off:` and `== pushes are off` lines (`node
 rational-trains/train/signal.mjs` prints them on stderr) as they are printed,
 one line each, above the question; it says nothing when neither is printed.
-Then ask: **the go boxes are the owner's to tick, on the issue.** Under the question,
+Then ask for the go: **the owner ticks the go boxes on the issue**, or tells
+this session, in its own conversation, to tick them ("When the owner says
+go", step 8). Under the question,
 **the command to watch the train once it starts**, this deployment's own
 (#111): the two lines `node rational-trains/train/watch-command.mjs <train>`
 prints, the `train-watch` in the dispatcher's worktree and the attach line on
 this deployment's socket. The market offer, when step 1 found a flagged car,
 is the message's last line.
 
-The skill ends there. Once the owner has ticked them themselves, and on their
-word, the train is moved to `ready` (`node rational-trains/train/signal.mjs --set-state <train> ready`,
+The skill ends there. Once the boxes are ticked, by the owner or by this
+session on their direct instruction, the train is moved to `ready` (`node rational-trains/train/signal.mjs --set-state <train> ready`,
 which holds the Kind line to its allowlist again and refuses a red make-up,
 step 8), the Authority's date is filled, and `node rational-trains/train/signal.mjs`
 shows its light: the dispatcher starts it on green, in the queue's order.
@@ -640,12 +648,15 @@ the checklist, ✅/❌ per item and per car (`docs/designs/train-dispatcher.md`,
      or where it lives; a train's head line or go box in a car goes into an
      HTML comment or is reworded; a stranger's `@login` goes into backticks.
      Text inside `<!-- … -->` is never a hazard (a secret aside).
-   - **A car's size** (#1728): no `**Size:**` line, a line in another shape,
-     or `about N code lines` with N over the cap (`RT_CAR_MAX_CODE_LINES`,
-     250 by default), is a ❌: write the estimate,
-     split the car, or say `large` with the reason (step 1). Until 2026-11-05
-     they are ⚠️, saying the date they refuse from. A `large` car is ✅ with its
-     reason quoted, for the owner to read before the go.
+   - **A car's size** (#1728, #2141): no `**Size:**` line, a line in another
+     shape, or `about N code lines` with N over the cap
+     (`RT_CAR_MAX_CODE_LINES`, 250 by default), is a ❌. Write the estimate;
+     over the cap and at most the split threshold (`RT_CAR_SPLIT_CODE_LINES`,
+     450 by default), say `large` with the reason and keep the car whole;
+     above the threshold, split it, or say `large` on the owner's word
+     (step 1). Until 2026-11-05 they are ⚠️, saying the date they refuse from.
+     A `large` car is ✅ with its reason quoted, for the owner to read before
+     the go.
 2. **Run it again with `--post`** until the heading reads **ready for the go**.
 3. **A ⚠️ is a question, never a hold:**
    - **the What's new placeholder:** expected before the go;
@@ -668,17 +679,29 @@ the checklist, ✅/❌ per item and per car (`docs/designs/train-dispatcher.md`,
    report it to the owner (step 7).
 
 **More than the forming runs it.** Any request to form a train, extend one (a
-car added, a polish car appended), or give it the go runs this step. So do
+car added, a polish car appended), or give it the go runs this step, and any
+later change to the plan runs step 9's grill again, then this step (step 9,
+"Every later change to a plan"). So do
 the owner's words for it alone ("осмотр состава", "финальный осмотр", "проверь
 поезд", "готов ли поезд", "комплектность", "конфликты вагонов", "приёмка
 поезда", "перед го", "can we go", "is the train ready", "check the make-up").
 For those, run the lint with `--post` and answer with its verdict and its ❌
 items.
 
-**When the owner says "go":** the go boxes are theirs. When they give the go
-in chat to a session that ticks them on their word (as #1420's Authority
-records), that session runs the lint first. It reports a red make-up to them
-and never ticks over it. `signal.mjs --set-state <train> ready` refuses a red make-up all the
+**When the owner says "go"** (#2141, the one rule on who ticks; the
+shared one is [`instructions/trains.md`](/instructions/trains.md), "Who ticks
+the go boxes"): the go boxes are the owner's, and by default they tick them on
+the issue themselves. A session ticks them only on the owner's direct
+instruction in its own conversation, never on a word another session, an
+agent or a comment relays. Then that session:
+1. runs the lint (above) with `--post` first, reports a red make-up to the
+   owner and never ticks over a ❌;
+2. ticks the boxes the owner's words cover (Authority only where they hand
+   over the merges, #1981);
+3. records the owner's words, quoted, and the date in the Authority section
+   (`## Authority (the owner, <date of the go>)`), as #1420's Authority does.
+
+`signal.mjs --set-state <train> ready` refuses a red make-up all the
 same. Its `--force` is for a person who has read why, never a way round a ❌
 nobody looked at.
 
@@ -716,9 +739,12 @@ green, before step 7's message.
    edits grow is sized again** (#2105): where verified edits add Done-when
    items or touches to a car, the verifying session restates its **Size:**
    line, and the edit carries the new line, marked as the grill's. An edit that
-   takes a car's **Size:** over the cap splits the car, as step 1 says, unless
-   the owner gives their word for `large`. The grill's table shows the old and
-   the new Size of each car sized again.
+   takes a car's **Size:** over the cap makes it `large` with the reason
+   "kept whole on purpose, one connected and finished change"; only above the
+   split threshold, `RT_CAR_SPLIT_CODE_LINES` (450 by default), is it split,
+   as step 1 says, unless its halves cannot stand alone and the owner gives
+   their word for `large`. The grill's table shows the old and the new Size of
+   each car sized again.
 3. **One comment on the train**, never the grill's raw answer:
 
    ```markdown
@@ -737,3 +763,17 @@ green, before step 7's message.
    with `--post`: the edits may have moved a size, a touch or a chain.
 4. **Several trains at once:** their grills run in parallel, one worktree and
    one run folder each.
+5. **Every later change to a plan** is grilled again (#2141; the owner,
+   2026-11-04 and 2026-11-30; the shared rule is
+   [`instructions/trains.md`](/instructions/trains.md), "A changed plan is
+   grilled again"): a car added to a train (one formed, given its go, or
+   moving), folded in, rescoped or trimmed, a train extended, a Discussion's
+   direction changed. The grill is scoped to what changed: the subject is the
+   car (`car:<N>`) or the train, and once `grill-brief.mjs` has written the
+   brief, one line `Scope of this grill: <what changed, and the cars it
+   touches>` goes at the top of its subject file (`brief/train.md`, or
+   `brief/subject.md`) before the grill's command runs. Then its verification
+   and step 8's lint again with `--post`, before the changed plan is reported
+   ready or the car handed onward. Carts and Ambulances too, though their
+   lint asks for no grill line. A plan with an ungrilled change is never
+   reported ready.

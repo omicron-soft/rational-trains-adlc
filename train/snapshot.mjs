@@ -24,14 +24,14 @@ import { boxesOf, byVersion, closeOutHoldItems, dispatchHolds, ledgerOf, previou
 import { carPrs, carState, closedByHand } from './status/car-state.mjs';
 import { reviewsFromInputs } from './status/closeout-reviews.mjs';
 import { goCheckOf, goWaitOf, mergeWaitsOf, stopFromInputs } from './status/go-wait.mjs';
-import { isAuthority } from './authority.mjs';
+import { isAuthority, MERGE_STEP } from './authority.mjs';
 import { diffFromInputs } from './status/diff-inputs.mjs';
 import { chainOf, longest, ranPath } from './status/ran-path.mjs';
 import { localFacts, machineOf } from './status/local-facts.mjs';
 import { progressOf } from './status/progress.mjs';
 import { STATE_LINE, stateOf } from './status/state-line.mjs';
 import { behindActivated, heldBy, ownWriter } from './status/writer.mjs';
-import { decide, LOCK_FILE, takeWriteLock } from './notify-decisions.mjs';
+import { decide, LOCK_FILE, takeWriteLock, undeliveredOf } from './notify-decisions.mjs';
 import { tellHealth } from './health-told.mjs';
 import { readSchedule } from './dispatch-cron.mjs';
 import { QUESTION, questionIn } from './question-wait.mjs';
@@ -258,7 +258,7 @@ export function statusSql(trains) {
     tests: `SELECT run_id, pr, branch, \`commit\`, verdict, started_at, wall_seconds, run_seconds, tests_total, tests_passed, tests_skipped FROM ${T('test_runs_latest')} WHERE (pr IN (${prs}) OR branch IN (SELECT branch FROM ${T('cars_latest')} WHERE train_issue IN (${list}) AND ${mine})) AND NOT IFNULL(coverage_build, FALSE) AND NOT IFNULL(dirty, FALSE) AND ${mine}`,
     costs: `SELECT * FROM ${T('car_costs_latest')} WHERE pr IN (${prs}) AND ${mine}`,
     steps: `SELECT step_id, train_issue, status, title, ts, issue, ordinal, kind, blocks FROM ${T('manual_steps_latest')} WHERE train_issue IN (${list}) AND ${mine}`,
-    gates: `SELECT train_issue, car_issue, verdict, reason, recorded_at FROM ${T('gate_runs_latest')} WHERE train_issue IN (${list}) AND ${mine}`,
+    gates: `SELECT train_issue, car_issue, verdict, reason, waited_s, recorded_at FROM ${T('gate_runs_latest')} WHERE train_issue IN (${list}) AND ${mine}`,
     handbacks: `SELECT event_id, pr, ts, detail FROM ${T('car_events')} WHERE stage = '${HANDED_BACK}' AND pr IN (${prs}) AND ${mine}`,
     roles: `SELECT train_issue, ts, detail FROM ${T('train_events_latest')} WHERE stage = '${ROLES_ASKED}' AND train_issue IN (${list}) AND ${mine}`,
   };
@@ -346,13 +346,16 @@ function manualInputs(got) {
   return out;
 }
 
+/** @param {Row} s manual_steps_latest @returns {TailStep} */
+const tailStep = (s) => ({ rule: 'step', what: `${s.step_id} "${s.title ?? s.step_id}"`, step_id: String(s.step_id), kind: text(s.kind), blocks: text(s.blocks) });
+
 /** readManual()'s reading, from the station's inputs and the journal's own steps. @param {Map<string, { value: string, said_at: string | null }>} got @param {Row[]} steps */
 export function tailOf(got, steps) {
   const mark = got.get('manual');
   if (!mark) return { state: 'unread', read_at: null, open: [], done: [], unread: [] };
   const out = manualInputs(got);
   // The station's journal unread stays unread: its Manual line was never read, so the tail is never done on our steps alone.
-  if (!out.unread.includes('the train issue')) for (const s of steps) (s.status === 'open' ? out.open : out.done).push({ rule: 'step', what: `${s.step_id} "${s.title ?? s.step_id}"`, step_id: String(s.step_id), kind: text(s.kind), blocks: text(s.blocks) });
+  if (!out.unread.includes('the train issue')) for (const s of steps) (s.status === 'open' ? out.open : out.done).push(tailStep(s));
   const order = (/** @type {{ rule: string, what: string }} */ a, /** @type {{ rule: string, what: string }} */ b) => RULES.indexOf(a.rule) - RULES.indexOf(b.rule) || a.what.localeCompare(b.what);
   out.open.sort(order);
   out.done.sort(order);
@@ -488,7 +491,7 @@ function trainStatus(ctx, t) {
   const go = value('go') ?? t.go;
   const owner = { train: t.train, state: t.state, queue_stop: stopFromInputs(value), go_check: goCheckOf(mine, t.train) };
   const boxes = goBoxesOf(mine);
-  ctx.waiting.push(...trainWaits(t, { go, boxes, goSince: mine.get('go')?.said_at ?? null, manual, gate, steps }), ...[goWaitOf(owner)].filter((w) => w != null));
+  ctx.waiting.push(...trainWaits(t, { go, boxes, goSince: mine.get('go')?.said_at ?? null, manual, steps }), ...(t.state === 'running' ? gateWaitsOf(ctx.gates.get(t.train) ?? [], t.train, new Set(list.filter((c) => !['closed', 'merged'].includes(String(c.state))).map((c) => c.car))) : []), ...[goWaitOf(owner)].filter((w) => w != null));
   const merged = (/** @type {number} */ pr, /** @type {number | null} */ car) => (car ? Boolean(diffFromInputs(value, pr)?.mergedAt) || prs.some((r) => num(r.pr) === pr && r.state === 'MERGED') : ride.release?.heading === true);
   const parked = steps.map((r) => ({ step_id: String(r.step_id), status: String(r.status), title: text(r.title), ts: bqIso(r.ts), kind: text(r.kind) }));
   ctx.waiting.push(...mergeWaitsOf({ train: t.train, state: t.state, inputs: new Map([...mine].map(([k, v]) => [k, v.value])), steps: parked, merged }));
@@ -498,6 +501,9 @@ function trainStatus(ctx, t) {
 
 /** #1262: a journal step's own fields beside a wait's `what`, which the notify memory keys on and stays as it was. @param {TailStep} s @param {Row[]} steps */
 const stepFields = (s, steps) => (s.step_id == null ? {} : { step_id: s.step_id, step_kind: s.kind ?? null, title: text(steps.find((r) => String(r.step_id) === s.step_id)?.title), blocks: s.blocks ?? null });
+
+/** @param {Row} r manual_steps_latest @param {string | null} since the running state's */
+const stopOf = (r, since) => r.status === 'open' && String(bqIso(r.ts) ?? '') >= String(since ?? '') && !MERGE_STEP.test(String(r.title ?? ''));
 
 /**
  * #1981: the go's boxes unticked and in all, Authority left out: it holds the merges, never the start.
@@ -509,16 +515,41 @@ function goOpen(go, boxes) {
 }
 
 /**
- * @param {Train} t @param {{ go: string | null, boxes: ReturnType<typeof goBoxesOf>, goSince: string | null, manual: ReturnType<typeof tailOf> | null, gate: { verdict: string, reason: string | null, car: number | null, at: string | null } | null, steps: Row[] }} o
+ * @param {Train} t @param {{ go: string | null, boxes: ReturnType<typeof goBoxesOf>, goSince: string | null, manual: ReturnType<typeof tailOf> | null, steps: Row[] }} o
  */
-function trainWaits(t, { go, boxes, goSince, manual, gate, steps }) {
+function trainWaits(t, { go, boxes, goSince, manual, steps }) {
   /** @type {Record<string, any>[]} */
   const waits = [];
   const [open, of] = goOpen(go, boxes);
   if (['draft', 'ready'].includes(t.state) && go?.includes('-') && open) waits.push({ kind: 'go', train: t.train, car: null, what: `${open} of ${of} go boxes unticked`, since: goSince });
   if (manual?.state === 'open') for (const s of manual.open) waits.push({ kind: 'manual', train: t.train, car: s.rule === 'car' ? num(s.what.slice(1)) : null, what: `${s.rule}: ${s.what}`, since: manual.read_at, ...stepFields(s, steps) });
-  if (t.state === 'running' && gate?.verdict === 'WAIT') waits.push({ kind: 'gate', train: t.train, car: gate.car, what: gate.reason ?? 'WAIT', since: gate.at });
+  // #2195: a step opened since the train started running is a stop; its groomed tail waits for the arrival, a parked merge for mergeWaitsOf (G2).
+  if (t.state === 'running') for (const r of steps.filter((r) => stopOf(r, t.state_at))) {
+    const s = tailStep(r);
+    waits.push({ kind: 'manual', train: t.train, car: null, what: `${s.rule}: ${s.what}`, since: bqIso(r.ts), ...stepFields(s, steps) });
+  }
   return waits;
+}
+
+/**
+ * #1459 (G3): one gate wait per car still to run whose newest gate run is a WAIT, the train-wide check apart, so one car's GO
+ * never ends another's; its `since` is always the episode's start: `waited_s` before its newest run, else the first WAIT after its last other verdict.
+ * @param {Row[]} rows gate_runs_latest @param {number} train @param {Set<number>} live the train's cars neither merged nor closed
+ */
+export function gateWaitsOf(rows, train, live) {
+  /** @type {Map<number | null, Row[]>} */
+  const runs = new Map();
+  for (const r of [...rows].sort((a, b) => String(bqIso(a.recorded_at) ?? '').localeCompare(String(bqIso(b.recorded_at) ?? '')))) {
+    const car = num(r.car_issue);
+    runs.set(car, String(r.verdict) === 'WAIT' ? [...(runs.get(car) ?? []), r] : []);
+  }
+  return [...runs].filter(([car, waits]) => waits.length && (car == null || live.has(car))).map(([car, waits]) => {
+    const r = /** @type {Row} */ (waits.at(-1));
+    const at = bqIso(r.recorded_at);
+    const waited = num(r.waited_s);
+    const since = at && waited != null ? new Date(Date.parse(at) - waited * 1000).toISOString() : bqIso(waits[0].recorded_at);
+    return { kind: 'gate', train, car, what: text(r.reason) ?? 'WAIT', since };
+  });
 }
 
 /**
@@ -936,7 +967,7 @@ async function tellOn(dir, { by, tell, hold, warn }) {
 /**
  * Under the write lock: the snapshot written, then the pushes decided and the health told on a local write.
  * @param {ReturnType<typeof build>} snapshot @param {State} state
- * @param {Parameters<typeof write>[1] & { dir: string, by: State['by'], warn: (line: string) => void, send?: (message: string) => boolean | null, tell?: Tell, hold: () => void }} o
+ * @param {Parameters<typeof write>[1] & { dir: string, by: State['by'], warn: (line: string) => void, send?: (message: string) => boolean | null, tell?: Tell, hold: () => void, now?: () => Date }} o
  */
 async function publish(snapshot, state, { warn, send, tell, hold, ...o }) {
   const wrong = validateSnapshot(snapshot);
@@ -947,7 +978,7 @@ async function publish(snapshot, state, { warn, send, tell, hold, ...o }) {
   for (const e of out.errors) warn(`not written: ${e}`);
   if (!out.local) return out;
   try {
-    const told = decide(snapshot, { dir: o.dir, hold, ...(send ? { send } : {}) });
+    const told = decide(snapshot, { dir: o.dir, hold, ...(send ? { send } : {}), ...(o.now ? { now: o.now } : {}) });
     if (told.failed.length) warn(`${told.failed.length} push(es) of what waits for the owner not delivered: sent again at the next write`);
   } catch (error) {
     warn(`no push decided (${messageOf(error)})`);
@@ -957,9 +988,17 @@ async function publish(snapshot, state, { warn, send, tell, hold, ...o }) {
 }
 
 /**
+ * #2195: the heartbeat's write says each push not delivered, decided now or before, until a send succeeds; #2265: its own train's alone.
+ * @param {{ by: State['by'], train?: number | null, dir?: string, beatSay?: (line: string) => void }} o
+ */
+function sayUndelivered({ by, train, dir = stateDir(), beatSay = (line) => console.log(line) }) {
+  if (by === 'heartbeat') for (const line of soft(() => undeliveredOf(dir, train ?? null)) ?? []) beatSay(line);
+}
+
+/**
  * Never throws. #836: the dispatcher's, the heartbeat's and the reader's writes publish and decide the pushes one at a time.
  * #1414: only under a lock genuinely taken, never over a newer writer's snapshot, never a reader's from a copy behind its deployment.
- * @param {Parameters<typeof gather>[0] & Parameters<typeof write>[1] & { warn?: (line: string) => void, send?: (message: string) => boolean | null, lockWaitMs?: number, tell?: Tell, behindImpl?: (dir: string) => string | null, writerImpl?: () => import('./status/writer.mjs').Writer }} o
+ * @param {Parameters<typeof gather>[0] & Parameters<typeof write>[1] & { warn?: (line: string) => void, beatSay?: (line: string) => void, send?: (message: string) => boolean | null, lockWaitMs?: number, tell?: Tell, behindImpl?: (dir: string) => string | null, writerImpl?: () => import('./status/writer.mjs').Writer }} o
  * @returns {Promise<{ local: string | null, remote: string | null, errors: string[], skipped?: string }>}
  */
 export async function writeSnapshot({ warn = say, send, lockWaitMs, tell, behindImpl = behindActivated, ...o }) {
@@ -993,6 +1032,7 @@ export async function writeSnapshot({ warn = say, send, lockWaitMs, tell, behind
     return { local: null, remote: null, errors: [messageOf(error)] };
   } finally {
     unlock?.();
+    sayUndelivered(o);
   }
 }
 

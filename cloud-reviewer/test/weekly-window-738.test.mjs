@@ -9,6 +9,7 @@ import path from 'node:path';
 
 import { commentBody, FIELDS, headOf, readWeeklyWindow, runGate, signal, tick, trainOf, WEEKLY_IGNORED, weeklyWindowLine, weeklyWindowNote, weeklyWindowOf, withState } from '../../train/signal.mjs';
 import { productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
+import { restTrains } from '../../ci/test/fixtures/rest-trains.mjs';
 
 const root = productRoot();
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
@@ -314,7 +315,9 @@ test('runGate: the weekly check off for one call, through the environment', () =
 test('a tick, to the real gate: the line on the issue decides', () => {
   const gh = (issues) => (args) => {
     const q = (args.find((x) => x.startsWith('query=')) ?? '').slice(6);
-    if (q.includes('has:train-state')) return JSON.stringify({ data: { board: { items: { pageInfo: { hasNextPage: false }, nodes: issues.map((content) => ({ content })) } }, open: { nodes: [] }, closed: { nodes: [] }, blockers: { issues: { nodes: [] } } } });
+    // #2216: readAll over REST.
+    const rest = restTrains({ board: issues })(args);
+    if (rest != null) return rest;
     if (q.includes('nodes { number state body')) return JSON.stringify({ data: { repository: { issue: { subIssues: { nodes: [] } } } } });
     throw new Error(`unexpected gh ${args.join(' ').slice(0, 120)}`);
   };

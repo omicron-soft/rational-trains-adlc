@@ -14,6 +14,7 @@ import { ensureViews, twins } from '../../../quality/sqlite-views.mjs';
 import { onceEach } from '../../../train/ingest.mjs';
 import { gcsStore, localStore } from '../../../train/lease.mjs';
 import { startFakeGcs } from '../../../cloud-reviewer/test/fake-gcs.mjs';
+import { restTrains } from './rest-trains.mjs';
 
 /** @typedef {{ id: string, at: string, by: string, body: string }} Edit */
 
@@ -33,8 +34,8 @@ export function host({ train, cars, bodies, edits }) {
       return repository({ issue: { createdAt: born, author: { login: 'owner' }, body, userContentEdits: { pageInfo: { hasNextPage: from + first < edits.length, endCursor: String(from + first) }, nodes } } });
     }
     if (/issue\(number: \d+\) \{ subIssues/.test(q)) return repository({ issue: { subIssues: { nodes: cars.map((n) => ({ number: n, state: 'OPEN', body: bodies[n] ?? '' })) } } });
-    const nodes = [{ content: { number: train, title: `Autopilot train: #${train}`, body, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } } }];
-    return JSON.stringify({ data: { board: { items: { pageInfo: { hasNextPage: false }, nodes } }, open: { issueCount: 0, nodes: [] }, closed: { nodes: [] }, blockers: { issues: { nodes: [] } } } });
+    // #2216: readAll over REST.
+    return restTrains({ board: [{ number: train, title: `Autopilot train: #${train}`, body, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } }] })(args) ?? '{}';
   };
   return { gh: onceEach(/** @type {any} */ (gh)), issue: { body, roster: planRoster(body), cars, subIssues: cars.map((n) => ({ number: n, title: null, open: true })) } };
 }

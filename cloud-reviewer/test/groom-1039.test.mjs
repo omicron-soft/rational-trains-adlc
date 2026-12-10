@@ -210,7 +210,26 @@ test('#1039 the train-groom skill cites what exists', () => {
   // From its copy, three folders deep in either layout; at the root a link through rational-trains/ is the move's to rewrite.
   const links = [...skill.matchAll(/\]\((\.\.\/[^)#]+)(?:#[^)]*)?\)/g)].map((m) => m[1]).filter((link) => systemPrefix() || !link.includes(`${SYSTEM_FOLDER}/`));
   for (const link of links) assert.ok(fs.existsSync(path.resolve(root, '.claude/skills/train-groom', link)), `the skill links ${link}`);
-  assert.match(skill, /never ticks? (?:a|any|the) go box/i);
+  assert.match(skill, /never ticks? (?:a|any|the) go box on its own/i);
   assert.match(skill, /\*\*Blocks:\*\* next train/);
   assert.ok(read(`${systemPrefix()}skills/train-polish/SKILL.md`).includes('train-groom'), 'the sibling skill points at it');
+});
+
+// protects: [2141-2fd204] the two skills disagreeing on who ticks a go box, or the groom skill reporting a changed plan ready ungrilled
+test('[2141-2fd204] who ticks the go boxes, and a grill after every change to a plan, the same in both skills and trains.md', () => {
+  const groom = read(`${systemPrefix()}skills/train-groom/SKILL.md`);
+  const grill = read(`${systemPrefix()}skills/train-grill/SKILL.md`);
+  const trains = read(`${systemPrefix()}instructions/trains.md`);
+  for (const [name, text] of [['train-groom', groom], ['train-grill', grill], ['trains.md', trains]]) {
+    assert.ok(/on the owner's\s+direct\s+instruction/.test(text), name);
+    assert.ok(!/Not on their word in\s+chat either|go asked for, never ticked/.test(text), name);
+  }
+  for (const said of ['never ticks over a ❌', "records the owner's words, quoted, and the date in the Authority section"]) assert.ok(groom.includes(said), said);
+  assert.ok(/^\*\*Who ticks the go boxes\*\* \(#2141/m.test(trains));
+  assert.ok(/^\*\*A changed plan is grilled again\*\* \(#2141/m.test(trains));
+  for (const [name, text] of [['train-groom', groom], ['train-grill', grill]]) {
+    assert.ok(/\*\*Every later change to a plan/.test(text), name);
+    assert.ok(text.includes('Scope of this grill:'), name);
+    assert.ok(/A changed plan is\s+grilled again/.test(text), name);
+  }
 });

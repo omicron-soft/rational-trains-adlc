@@ -8,6 +8,7 @@ import path from 'node:path';
 import { conductorsDir, stateDir } from '../../lib/files.mjs';
 import { readRoad } from '../../train/ingest.mjs';
 import { conductorPlaces, projectOf, readTrain } from '../../train/watch/train-cost.mjs';
+import { restTrains } from '../../ci/test/fixtures/rest-trains.mjs';
 
 const line = (/** @type {Record<string, any>} */ o) => `${JSON.stringify(o)}\n`;
 const said = (/** @type {string} */ text) => line({ type: 'user', message: { content: text } });
@@ -41,8 +42,8 @@ test("readTrain: a transcript is the train's when its first said message starts 
 const roadGh = () => (/** @type {string[]} */ args) => {
   const q = args.find((a) => a.startsWith('query=')) ?? '';
   if (/subIssues/.test(q) && /issue\(number/.test(q)) return JSON.stringify({ data: { repository: { issue: { subIssues: { nodes: [] } } } } });
-  const nodes = [{ content: { number: 900, title: 'Autopilot train: #900', body: '**Kind:** standard\n**Version:** 0.9.0.\n**State:** running.\n', state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } } }];
-  return JSON.stringify({ data: { board: { items: { pageInfo: { hasNextPage: false }, nodes } }, open: { issueCount: 0, nodes: [] }, closed: { nodes: [] }, blockers: { issues: { nodes: [] } } } });
+  // #2216: readAll over REST.
+  return restTrains({ board: [{ number: 900, title: 'Autopilot train: #900', body: '**Kind:** standard\n**Version:** 0.9.0.\n**State:** running.\n', state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } }] })(args) ?? '{}';
 };
 
 /** @param {unknown} snapshot undefined: no snapshot file */

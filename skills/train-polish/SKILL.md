@@ -25,6 +25,22 @@ uncommitted files were read as abandoned and destroyed (#175).
 It is **the way a person's local work enters a train** (#110), with no gstack
 installed: no gstack skill and no gstack binary in any step below.
 
+**What a polish session may take** (#2147): feature work is planned as cars
+of trains; a polish session is UI and UAT on what a train delivered: the owner
+looks at the result live and asks for changes. What it fixes still ships by
+one of the routes of step 3, a car of the moving train among them.
+- Polish takes UI, copy and layout requests: a button, a modal, a control
+  moved, a sort added, a word changed.
+- A request that changes a figure, a formula, a calculation or data logic is
+  not done in polish: it is filed as an issue for a train, linked to the task
+  it amends, where it gets the full review.
+- A hotfix is only for a defect that is egregious and visible (the P0 hint
+  below). It may change a figure or data logic when that is the defect: the
+  owner chooses it at step 3, and it gets the full review of any car on its
+  route.
+- Each polish change is recorded on the issue of the task it amends (step 1);
+  a change that amends no task lives on the findings issue alone.
+
 **The rule this skill carries out is written elsewhere, and wins over any word
 here:**
 - Polish never holds a train (#1036), in the product's Release process page,
@@ -105,6 +121,9 @@ mobile sweep is a gate at all), so the issue comes first, before any push.
   with `git rev-parse --short`, never typed). One that is not stays unticked
   and says why.
 - **The worktree and the branch**, by path and name, and the base commit.
+
+A finding that amends an earlier task also gets one comment on that task's
+issue: the finding, its commit, and a link to the findings issue (#2147).
 - **The text policy's checkboxes**, where the product has one, when the
   findings touch what it guards (the checkboxes its doctrine names). An
   unchecked box carries its reason on the line below.

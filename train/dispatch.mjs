@@ -39,7 +39,7 @@ import { isHealthHold, PAUSED, underPauseLock } from './dispatch-pause.mjs';
 import { trainEventRow } from '../quality/journal.mjs';
 import { QUALITY_OFF, qualityOff, record } from '../quality/record.mjs';
 import { ingestLine } from './ingest.mjs';
-import { goSentence, kickGo } from './plan-digest.mjs';
+import { autopilotNow, goSentence, kickGo } from './plan-digest.mjs';
 import { startTick, waitedTick } from './kick-tick.mjs';
 import { rolesRow, writeSnapshot } from './snapshot.mjs';
 import { forgetQuestion } from './question-wait.mjs';
@@ -196,7 +196,7 @@ export function conductorCommand(c, n, light, r = c.roles, base = null, account 
   const reads = SETS.conductor.reads;
   const plan = base ? ` ${prompt('conductor/plan', { base: String(base), n: String(n) })}` : '';
   const carIdentity = c.carIdentity ? ` ${prompt('conductor/car-identity', { rt: systemPrefix() })}` : '';
-  const values = { n: String(n), rt: systemPrefix(), light: String(light), on, conductorModel: r.conductorModel, conductorEffort: r.conductorEffort, subagentModel: r.subagentModel, developerEffort: r.developerEffort, reads: reads.join(', '), firstRead: reads[0], doorbell: doorbellCommand(c, n), plan, carIdentity, executor: executorPrompt(n, r) };
+  const values = { n: String(n), rt: systemPrefix(), light: String(light), on, conductorModel: r.conductorModel, conductorEffort: r.conductorEffort, subagentModel: r.subagentModel, developerEffort: r.developerEffort, reads: reads.join(', '), firstRead: reads[0], doorbell: doorbellCommand(c, n), plan, carIdentity, executor: executorPrompt(n, r), autopilot: c.autopilot ?? autopilotNow() };
   const start = prompt('conductor/start', values);
   const e = envWords(c, account);
   return ['-L', c.socket, 'new-session', '-d', '-s', sessionOf(n), '-x', '200', '-y', '50', '-c', place?.dir ?? c.checkout, 'bash', '-lc', shellLine(c), 'env', ...e.unset, `CLAUDE_CODE_SUBAGENT_MODEL=${r.subagentModel}`, ...e.set, `GH_REPO=${repoOf(c.env)}`, c.claude, ...keyFlags(c), ...(place?.flags ?? []), '--model', r.conductorModel, '--effort', r.conductorEffort, ...(onKey(c) ? [] : ['--remote-control', remoteName(n, c.deployment, c.systemName)]), '-n', `${remoteName(n, c.deployment, c.systemName)} conductor`, '--permission-mode', 'auto', start];

@@ -40,7 +40,7 @@ const ROOT_PATHS = Object.freeze({
   'README.md': "the repository's front page",
   'AGENTS.md': "the rules every coding agent here reads",
   'docs/': "the system's pages and its glossary",
-  '.github/': 'the issue templates, the security policy and the macOS smoke workflow',
+  '.github/': 'the issue templates and the security policy',
   '.gitattributes': "what git's archive leaves out of the plugin (#2154)",
   '.gitignore': "the repository's ignore list",
   '.gitleaks.toml': "the secret scan's settings (#1612)",

@@ -92,7 +92,7 @@ never a gate ([Market evaluation](/docs/designs/market-evaluation.md)).
 | **Read it before you change anything under `apps/`.** | always | the pointer to the product doctrine |
 | "Polish and hotfixes never hold the next train" | deleted | said in full by conductor-rules.md's **Polish never holds a train** (`instructions/release.md`) |
 | "a polish or hotfix session ends with the" | instructions/trains.md | the `train-polish` skill |
-| "A train is formed with the" | instructions/trains.md | the `train-groom` skill, and the owner's go asked for |
+| "A train is formed with the" | instructions/trains.md | the `train-groom` skill, and the owner's go asked for, ticked by the owner or on their direct instruction alone (#2141) |
 | "The train skills are named `train-<name>`" | instructions/trains.md | #1040; the pointer skills `factory`, `rt-setup`, `market-evaluation`, `report-pdf` are not (#1841) |
 | "A reviewer never reads this file" | always | extended by #1443 to the instruction files, which the harnesses remove too (`NOT_FOR_REVIEWERS`) |
 | § Working in this repo: every task gets a worktree | always | |
@@ -170,6 +170,8 @@ never a gate ([Market evaluation](/docs/designs/market-evaluation.md)).
 | **A product's train releases its product only** | instructions/trains.md | #1153: its conductor and lanes run no `update.mjs`, plugin refresh, `claude update`, `/gstack-upgrade` or factory check; 2c is the factory's trains' own, a product's close-out reads it "not needed" (#1100) |
 | **The go is a row, checked twice** | instructions/trains.md | #1592: the station records the go as a grant with the digest of the plan its edit left; the signal starts the train only with that plan unmoved, and the queue refuses its release into `main` when it moved |
 | **Authority is a grant of its own, the merges' alone** | instructions/trains.md | #1981: the other go boxes start the train; Authority, recorded apart and checked against `RT_OWNERS`, decides its merges: unticked, the queue holds each car and the release at its last check for the owner and frees the car's lane, and a later tick lets the queue merge them in order |
+| **Who ticks the go boxes** | instructions/trains.md | #2141: the owner by default; a session only on the owner's direct instruction in its own conversation, after a green make-up lint, never over a ❌, the owner's words and the date recorded in the Authority section |
+| **A changed plan is grilled again** | instructions/trains.md | #2141: a car added (a polish car and a change at the start's re-read too), folded, rescoped or trimmed, or a train extended: the grill scoped to the change, its verification and the make-up lint again before the plan is reported ready or the car handed on; every kind of vehicle |
 | **A car moved out of a riding train** | instructions/trains.md | #1329: its row stays, marked `↪️ moved to #N`, and its sub-issue is detached; the roster, the order and the lint leave it out |
 | **When a train has started, the owner is given the command to watch it** | instructions/trains.md | #111: the deployment's own `train-watch` line, in the start comment and its push |
 | **These checks are code, and the conductor calls them** | instructions/trains.md | #1581: the gate before every car, read from the journal, and a car starts on its `GATE: GO` alone |

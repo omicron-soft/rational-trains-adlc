@@ -13,6 +13,7 @@ import { KIND_MARKS, flagsOf, kindOf, labelOf, trainLabel } from '../../quality/
 import { OLD_PRODUCT_LABEL } from '../../lib/product.mjs';
 import { productRoot } from '../../lib/system-root.mjs';
 import { notHeld, readProduct } from '../../ci/test/fixtures/product.mjs';
+import { restTrains } from '../../ci/test/fixtures/rest-trains.mjs';
 
 const root = productRoot();
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
@@ -285,9 +286,11 @@ function world({ blockers = BLOCKERS } = {}) {
     const a = args.join(' ');
     const write = (what) => writes.push(what);
     if (a === 'api user --jq .login') return 'example-owner';
+    // #2216: readAll over REST.
+    const rest = restTrains({ board: [...issues.values()].filter((i) => i.fields).map(node), issues: [...issues.values()].map(node), blockers: blockers.map((b) => ({ number: b.number })) })(args);
+    if (rest != null) return rest;
     if (args[0] === 'api' && args[1] === 'graphql') {
       const q = args.find((x) => x.startsWith('query='));
-      if (q.includes('has:train-state')) return JSON.stringify({ data: { board: { items: { pageInfo: { hasNextPage: false }, nodes: [...issues.values()].filter((i) => i.fields).map((i) => ({ content: node(i) })) } }, open: { nodes: [] }, blockers: { issues: { nodes: blockers.map((b) => ({ number: b.number })) } } } });
       const one = q.match(/issue\(number: (\d+)\) \{ number title state body/);
       if (one) return JSON.stringify({ data: { repository: { issue: node(issues.get(Number(one[1]))) } } });
       if (q.startsWith('query=query($owner')) return JSON.stringify({ data: { repository: { issue: { url: url(Number(args.at(-1).slice(2))), projectItems: { nodes: [] } } } } });

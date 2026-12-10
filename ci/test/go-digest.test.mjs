@@ -13,6 +13,7 @@ import { ingestInputs, onceEach, readRoad, STATE_FILE } from '../../train/ingest
 import { checkGo, coveredOf, digestOf, freshGo, FRESH_WAIT_S, goSentence, goVerdict, refreshAfter, refreshCommand, stationOf } from '../../train/plan-digest.mjs';
 import { bodiesAt, moveAnswer, signal } from '../../train/signal.mjs';
 import { releaseCar } from '../../train/release-queue.mjs';
+import { restTrains } from './fixtures/rest-trains.mjs';
 
 const TRAIN = 9592;
 const CAR = 9593;
@@ -43,8 +44,8 @@ function github(edits) {
       return repository({ issue: { createdAt: edits.at(-1)?.at, author: { login: 'owner' }, body, userContentEdits: { pageInfo: { hasNextPage: from + first < edits.length, endCursor: String(from + first) }, nodes } } });
     }
     if (/issue\(number: \d+\) \{ subIssues/.test(q)) return repository({ issue: { subIssues: { nodes: [{ number: CAR, state: 'OPEN', body: '**Developer effort:** xhigh' }] } } });
-    const nodes = [{ content: { number: TRAIN, title: `Autopilot train: #${TRAIN}`, body, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } } }];
-    return JSON.stringify({ data: { board: { items: { pageInfo: { hasNextPage: false }, nodes } }, open: { issueCount: 0, nodes: [] }, closed: { nodes: [] }, blockers: { issues: { nodes: [] } } } });
+    // #2216: readAll over REST.
+    return restTrains({ board: [{ number: TRAIN, title: `Autopilot train: #${TRAIN}`, body, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } }] })(args) ?? '{}';
   };
   const issue = { body, roster: planRoster(body), cars: [CAR], subIssues: [{ number: CAR, title: null, open: true }] };
   return { gh: onceEach(gh), issue };

@@ -12,7 +12,7 @@ import { journalFile } from '../../quality/sqlite-schema.mjs';
 import { arrivalStep } from '../../train/arrival.mjs';
 import { startByHand } from '../../train/conductor-start.mjs';
 import { config, HAND } from '../../train/dispatch.mjs';
-import { BUDGET_MS, pushStep, sendPush as gatePush } from '../../train/gate-row.mjs';
+import { BUDGET_MS, pushStep, sendPush as gatePush, unreadablePush } from '../../train/gate-row.mjs';
 import { billingPushes } from '../../train/heartbeat.mjs';
 import { commandPush, journalWrite, notificationRow, notify, notifyCmd, PENDING } from '../../train/notify.mjs';
 import { decide, sendPush } from '../../train/notify-decisions.mjs';
@@ -161,8 +161,8 @@ test("#1545 the station's waits: a blocked car is ⛔ BLOCK, a go ⏳ DECIDE, bo
   assert.deepEqual(s.log, ['1 ⛔ BLOCK #900 waits for you (1 new):', '1 ⏳ DECIDE #902 waits for you (1 new):']);
 });
 
-// protects: the gate's two notice writes and its push outgrowing gate.sh's 75 s, or a gate notice with no channel lost
-test("#1272 the gate's notice fits its 75 s, and with no channel it is a row all the same", async () => {
+// protects: the gate's two notice writes and its push outgrowing gate.sh's 75 s, or a gate notice lost where it is no push (#1459)
+test("#1272 the gate's notice fits its 75 s, and a pause is a row all the same", async () => {
   const { memory, row, notice, push } = BUDGET_MS;
   assert.ok(memory + row + 2 * notice + push <= 75_000 - 4_000, 'four seconds left for the process itself');
   assert.match(fs.readFileSync(path.join(systemRoot(), 'train/gate.sh'), 'utf8'), /bounded 75 node "\$here\/train\/gate-row\.mjs"/);
@@ -170,26 +170,30 @@ test("#1272 the gate's notice fits its 75 s, and with no channel it is a row all
   const s = stand();
   const sent = [];
   const on = await pushStep({ ok: true, row: null }, gate, { env: { WATCHDOG_NOTIFY_CMD: 'x' }, journal: s.journal, warn: () => {}, send: (m) => (sent.push(m), { sent: true }) });
-  assert.deepEqual([on.sent, s.rows.map((r) => [r.kind, r.severity, r.train_issue, r.car_issue, r.pushed])], [true, [['pause', 'warn', 940, 947, false], ['pause', 'warn', 940, 947, true]]]);
+  assert.deepEqual([on.sent, s.rows.map((r) => [r.kind, r.severity, r.train_issue, r.car_issue, r.pushed])], [null, [['pause', 'warn', 940, 947, null]]]);
   const off = stand();
   await pushStep({ ok: true, row: null }, gate, { env: {}, journal: off.journal, warn: () => {}, send: (m) => (sent.push(m), { sent: true }) });
-  assert.deepEqual([sent.length, off.rows.map((r) => r.pushed)], [1, [null]]);
+  assert.deepEqual([sent.length, off.rows.map((r) => r.pushed)], [0, [null]]);
 });
 
 // protects: [1836-58f6dd] the gate's notice journalled as a failed push ('exit 2') where notify.sh said there is no channel
 test("[1836-58f6dd] notify.sh's exit 2 is no push channel for the gate: its notice is pushed NULL with no error, and nothing is said", async () => {
-  const gate = { train_issue: 940, car_issue: 947, verdict: 'WAIT', reason: '<10% of the weekly window left, resets x', weekly_left_pct: 8, weekly_reserve_pct: 10 };
+  const row = { train_issue: 940, car_issue: 947, account: 'main', verdict: 'WAIT', reason: 'usage unreadable: HTTPError 429, 3 tries' };
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'notify-1836-'));
+  writeUi({ notifications: 'all' }, home);
   const exit = (/** @type {number} */ status) => (/** @type {string} */ m, /** @type {any} */ o) => gatePush(m, { ...o, repo: REPO, spawn: /** @type {any} */ (() => ({ status })) });
   const said = [];
+  const run = (/** @type {string} */ key, /** @type {any} */ journal, /** @type {number} */ status) => [0, 6].map((min) => unreadablePush({ dir: () => home, key, row, nowMs: Date.UTC(2026, 11, 1, 10, min), env: { HOME: home, WATCHDOG_NOTIFY_CMD: 'notify.sh', GATE_UNREADABLE_PUSH_MIN: '5' }, journal, warn: (l) => said.push(l), send: exit(status) })).at(-1);
   const none = stand();
-  const r = await pushStep({ ok: true, row: null }, gate, { env: { WATCHDOG_NOTIFY_CMD: 'notify.sh' }, journal: none.journal, warn: (l) => said.push(l), send: exit(2) });
+  const r = run('940:947', none.journal, 2);
   assert.deepEqual([r.sent, none.rows.map((x) => [x.pushed, x.push_error])], [false, [[false, PENDING], [null, null]]]);
   assert.deepEqual(said, [], 'no channel: nothing to say');
   const failed = stand();
-  await pushStep({ ok: true, row: null }, gate, { env: { WATCHDOG_NOTIFY_CMD: 'notify.sh' }, journal: failed.journal, warn: (l) => said.push(l), send: exit(1) });
+  run('940:948', failed.journal, 1);
   assert.deepEqual(failed.rows.at(-1).push_error, 'exit 1', 'any other exit is still a failed push');
   assert.match(said[0], /^== gate push: not delivered \(exit 1\)/);
   assert.deepEqual([0, 2].map((status) => exit(status)('x', { env: { WATCHDOG_NOTIFY_CMD: 'notify.sh' } })), [{ sent: true }, { sent: null }]);
+  fs.rmSync(home, { recursive: true, force: true });
 });
 
 const T951 = { number: 951, kind: 'standard', shortName: 'Rows', version: '0.7.1' };

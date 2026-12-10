@@ -18,7 +18,7 @@ import { scan } from './night-hazards.mjs';
 import { upsertComment } from './signal-post.mjs';
 import { compare, full, next, NO_LINE, parse, trainLine } from './versions.mjs';
 import { trainLabel, trainSideProblem } from './touches.mjs';
-import { carMaxCodeLines } from '../quality/pr-size.mjs';
+import { carMaxCodeLines, carSplitCodeLines } from '../quality/pr-size.mjs';
 import { carSide, holdsCopy, SIDE_LABELS, sideOfLabel } from '../lib/boundary.mjs';
 import { COPY_FILE } from '../ci/copy-integrity.mjs';
 import { REPO_ROOT } from '../lib/product.mjs';
@@ -359,16 +359,18 @@ function tableItems(f) {
 /** Before it the size findings are ⚠️, from it ❌. */
 export const SIZE_ENFORCED = '2026-11-05';
 
-function sizeOf(car, cap) {
+function sizeOf(car, cap, split) {
   const bad = (car.refused ?? []).find((r) => r.key === 'size');
   if (bad) return { finding: `its **Size:** line says "${clip(bad.said, 30)}", which is not allowed (it takes ${bad.takes})` };
   if (!car.size) return { finding: 'no **Size:** line: `about N code lines` without comments and blank lines, or `large` with its reason (train-groom, step 1)' };
   if (car.size.large) return { fact: `large: "${clip(car.size.reason, 80)}"` };
-  if (car.size.lines > cap) return { finding: `**Size:** about ${car.size.lines} code lines, over ${cap}: split it, or say \`large\` with the reason` };
+  const threshold = Math.max(cap, split);
+  if (car.size.lines > threshold) return { finding: `**Size:** about ${car.size.lines} code lines, over the split threshold ${threshold} (\`RT_CAR_SPLIT_CODE_LINES\`): split it into cars that each stand alone, or say \`large\` with the reason on the owner's word` };
+  if (car.size.lines > cap) return { finding: `**Size:** about ${car.size.lines} code lines, over ${cap} and at most the split threshold ${threshold} (\`RT_CAR_SPLIT_CODE_LINES\`): keep it whole and say \`large\` with the reason; do not split it` };
   return { fact: `about ${car.size.lines} code lines` };
 }
 
-function carProblems(f, c, files, enforced, board, cap) {
+function carProblems(f, c, files, enforced, board, cap, split) {
   const car = f.cars?.[c];
   if (!car) return { problems: [`#${c} could not be read as an issue`], warnings: [], facts: [] };
   const problems = [];
@@ -379,7 +381,7 @@ function carProblems(f, c, files, enforced, board, cap) {
   problems.push(...refused.map((r) => `its **${r.line ?? 'Developer effort'}:** line says "${clip(r.said, 20)}", which is not allowed (it takes ${r.takes})`));
   if (car.effort) facts.push(`effort ${car.effort}`);
   else if (!refused.some((r) => (r.key ?? 'developerEffort') === 'developerEffort')) problems.push('no **Developer effort:** line: it would run at the default (`(default)` in the table)');
-  const size = sizeOf(car, cap);
+  const size = sizeOf(car, cap, split);
   if (size.fact) facts.push(size.fact);
   else if (enforced) problems.push(size.finding);
   else warnings.push(`${size.finding}; refuses from ${SIZE_ENFORCED}`);
@@ -483,14 +485,14 @@ function conflictItems(f, reach, open, named) {
   return out;
 }
 
-/** Only an error makes the make-up not ready; `now` decides whether the size and ID findings refuse. @param {Record<string, any>} f @param {{ now?: Date, board?: boolean, cap?: number, idsEnforced?: string | null }} [o] */
-export function lintMakeUp(f, { now = new Date(), board = boardOn(), cap = carMaxCodeLines(), idsEnforced = IDS_ENFORCED } = {}) {
+/** Only an error makes the make-up not ready; `now` decides whether the size and ID findings refuse. @param {Record<string, any>} f @param {{ now?: Date, board?: boolean, cap?: number, split?: number, idsEnforced?: string | null }} [o] */
+export function lintMakeUp(f, { now = new Date(), board = boardOn(), cap = carMaxCodeLines(), split = carSplitCodeLines(), idsEnforced = IDS_ENFORCED } = {}) {
   const files = f.files ?? [];
   const order = f.plan.order;
   const enforced = now.getTime() >= Date.parse(`${SIZE_ENFORCED}T00:00:00Z`);
   const cars = [];
   for (const c of order) {
-    const { problems, warnings, facts } = carProblems(f, c, files, enforced, board, cap);
+    const { problems, warnings, facts } = carProblems(f, c, files, enforced, board, cap, split);
     const title = f.cars?.[c]?.title ? ` (${clip(f.cars[c].title, 40)})` : '';
     const prs = prsOf(f, c).map((p) => `PR #${p.number}${p.isDraft ? ' (draft)' : ''} open`);
     if (problems.length) problems.forEach((p, i) => cars.push(item('error', `#${c}${i ? '' : title}: ${p}`)));

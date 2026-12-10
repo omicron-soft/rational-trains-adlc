@@ -1,21 +1,26 @@
 #!/usr/bin/env node
 // @ts-check
-// node rational-trains/train/lane-watch.mjs --train N [--root PID] [--json]
+// node rational-trains/train/lane-watch.mjs --train N [--root PID] [--json]   |   hand-back --car N --pr N --head SHA
 // What runs under the conductor's session, per lane and car, and its flags (#1585). It kills nothing, and no command
 // line leaves the process reader: a flag carries its pid, lane, car, age, kind and route alone.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { repoOf } from '../lib/config.mjs';
 import { cacheDir, readJson } from '../lib/files.mjs';
+import { newestResult, openInbox } from '../lib/inbox.mjs';
 import { platformOf, processCwds } from '../lib/platform.mjs';
 import { pgrepPatterns, selfMatchingWait, waitLoop } from '../lib/self-matching.mjs';
-import { utcMinute } from '../lib/time.mjs';
+import { bqMs, utcMinute } from '../lib/time.mjs';
 import { loadSettings, primaryCheckout, REPO_ROOT } from '../lib/settings.mjs';
 import { ghText } from '../quality/gh.mjs';
+import { gcloudToken, ofRepo, query } from '../quality/journal.mjs';
+import { qualityOff } from '../quality/record.mjs';
 import { issueOf, worktreePrefix } from '../quality/sessions.mjs';
 import { flagText, laneWhere, lanesFile, readBeat, stateDir } from './beat-file.mjs';
 import { psRows } from './conductor-pane.mjs';
@@ -23,6 +28,9 @@ import { laneGroups, registryOf } from './lane-stop.mjs';
 import { commandPush, notify } from './notify.mjs';
 import { ledgerFile } from './wait-for.mjs';
 
+// car-result.mjs's kind and stage, named here: an import would put it under every lane test (#1230, #2199).
+const CAR_RESULT = 'car-result';
+const HANDED_BACK = 'handed_back';
 const EMPTY_WAIT_MIN = 10;
 const SILENT_MIN = 30;
 const MIN = 60_000;
@@ -31,12 +39,13 @@ export const KIND = Object.freeze({ self: 'self-matching wait', empty: 'wait on 
 const WHY = Object.freeze({
   [KIND.self]: 'its pgrep -f/pkill -f pattern matches its own shell, so it never ends',
   [KIND.empty]: `nothing under it, and what it names is gone or unchanged for ${EMPTY_WAIT_MIN} min`,
-  [KIND.silent]: `no commit, push, PR comment, test run or log for ${SILENT_MIN} min, and no test, review or build running`,
+  [KIND.silent]: `no commit, push, PR comment, test run or log for ${SILENT_MIN} min, no test, review or build running, and no blocked hand-back at its head`,
   [KIND.overdue]: 'its group runs a minute past the deadline lane-run.mjs armed at its start: its supervisor is gone',
 });
+const WAIT_ROUTE = 'its session stops that task (TaskStop) and waits with `node rational-trains/train/wait-for.mjs --pid <p> --timeout 10m` or `node rational-trains/train/wait-for.mjs --line <text> --in <log> --timeout 10m`; a release queue run is launched with `node rational-trains/train/wait-for.mjs --launch <record> -- <its command>` and waited on with `--pid <p> --result <record> --run-id <id>`, whose exit is the run\'s recorded result (#2198)';
 const ROUTE = Object.freeze({
-  [KIND.self]: 'its session stops that task (TaskStop) and waits with `node rational-trains/train/wait-for.mjs --pid <p> --timeout 10m` or `node rational-trains/train/wait-for.mjs --line <text> --in <log> --timeout 10m`',
-  [KIND.empty]: 'its session stops that task (TaskStop) and waits with `node rational-trains/train/wait-for.mjs --pid <p> --timeout 10m` or `node rational-trains/train/wait-for.mjs --line <text> --in <log> --timeout 10m`',
+  [KIND.self]: WAIT_ROUTE,
+  [KIND.empty]: WAIT_ROUTE,
   [KIND.silent]: 'the conductor asks the lane what it waits on, by SendMessage where the lane is an Agent; a question, not a block',
   [KIND.overdue]: 'the conductor stops it: node train/lane-stop.mjs --car <car> --pid <pid> --reason ceiling',
   [KIND.outside]: 'the conductor names who should act and asks them, or blocks the car; a wait past its timeout is never begun again silently; once answered, `node rational-trains/train/wait-for.mjs <its target> --train <T> --answered` closes it',
@@ -57,7 +66,8 @@ const ACTIONABLE = new Set(/** @type {string[]} */ ([KIND.self, KIND.empty, KIND
 /** @typedef {{ kind: string, pid: number | null, lane: string | null, car: number | null, minutes: number, why: string, route: string, wait?: string }} Flag */
 /** @typedef {{ lane: string | null, car: number | null, processes: number, running: { what: string, minutes: number }[] }} LaneRow */
 /** @typedef {{ at: number | null, unread: string[] }} Activity */
-/** @typedef {{ mtime: (file: string) => number | null, prUpdated: (pr: number) => number | null, activity: (car: number) => Activity, logsAt: (car: number) => number | null }} Io */
+/** @typedef {{ mtime: (file: string) => number | null, prUpdated: (pr: number) => number | null, activity: (car: number) => Activity, logsAt: (car: number) => number | null, handBack?: (car: number) => HandBack | null }} Io */
+/** @typedef {{ status: string, at: string | null }} HandBack */
 /** @typedef {{ lane: string | null, car: number, pid: number, minutes: number, ceilingMinutes: number | null }} Step */
 /** @typedef {{ at: string, root: number | null, processes: number, lanes: LaneRow[], steps: Step[], flags: Flag[], unknown: { lane: string | null, car: number, sources: string[] }[], error?: string }} Watch */
 
@@ -223,22 +233,46 @@ function loopFlags({ nodes, procs, io, now, laneOf }) {
 }
 
 /** @param {{ car: number, lane?: string | null, status?: string, since?: string }[]} inProgress @param {Ctx} ctx */
-function silences(inProgress, { nodes, io, now, laneOf }) {
+function silences(inProgress, ctx) {
   const flags = [];
   const unknown = [];
   for (const p of inProgress.filter((x) => x.status === 'In Progress')) {
-    const car = Number(p.car);
-    const lane = p.lane ?? laneOf[car] ?? null;
-    if (busy(nodes, car, io, now)) continue;
-    const a = io.activity(car);
-    if (a.unread.length) unknown.push({ lane, car, sources: a.unread });
-    const last = Math.max(a.at ?? 0, Date.parse(p.since ?? '') || 0);
-    if (!a.unread.length && last && now - last >= SILENT_MIN * MIN) {
-      const flag = flagOf(KIND.silent, { lane, car, seconds: (now - last) / 1000 });
-      flags.push(driven(nodes, car) ? { ...flag, route: DRIVER_SILENT } : flag);
-    }
+    const s = silenceOf(p, ctx);
+    if (s?.flag) flags.push(s.flag);
+    if (s?.unknown) unknown.push(s.unknown);
   }
   return { flags, unknown };
+}
+
+/** A block counts while nothing of the car moved after it. @param {Io} io @param {number} car @param {number} last @returns {'blocked' | 'unread' | null} */
+function handBackState(io, car, last) {
+  try {
+    const back = io.handBack?.(car);
+    return back?.status === 'blocked' && Date.parse(back.at ?? '') >= last ? 'blocked' : null;
+  } catch {
+    return 'unread';
+  }
+}
+
+/**
+ * A car's silence: a flag, a car not judged, or nothing; a car blocked at its current PR and head, with nothing of it moved
+ * since, is not silent (#2199).
+ * @param {{ car: number, lane?: string | null, since?: string }} p @param {Ctx} ctx
+ * @returns {{ flag?: Flag, unknown?: { lane: string | null, car: number, sources: string[] } } | null}
+ */
+function silenceOf(p, { nodes, io, now, laneOf }) {
+  const car = Number(p.car);
+  const lane = p.lane ?? laneOf[car] ?? null;
+  if (busy(nodes, car, io, now)) return null;
+  const a = io.activity(car);
+  if (a.unread.length) return { unknown: { lane, car, sources: a.unread } };
+  const last = Math.max(a.at ?? 0, Date.parse(p.since ?? '') || 0);
+  if (!last || now - last < SILENT_MIN * MIN) return null;
+  const back = handBackState(io, car, last);
+  if (back === 'unread') return { unknown: { lane, car, sources: ['its hand-back'] } };
+  if (back === 'blocked') return null;
+  const flag = flagOf(KIND.silent, { lane, car, seconds: (now - last) / 1000 });
+  return { flag: driven(nodes, car) ? { ...flag, route: DRIVER_SILENT } : flag };
 }
 
 /** @param {Node[]} nodes @param {Record<number, string>} laneOf @returns {LaneRow[]} */
@@ -326,8 +360,55 @@ export function activityOf(wt, { gh, run, tests }) {
   return { at: read.length ? Math.max(...read) : null, unread };
 }
 
-/** This machine's readers. @param {{ prefix: string, primary: string, gh?: typeof ghText, run?: typeof spawnSync }} o @returns {Io} */
-export function machineIo({ prefix, primary, gh = ghText, run = spawnSync }) {
+/** @param {{ detail?: unknown, ts?: unknown }} row @returns {HandBack} */
+function handBackOfRow(row) {
+  const ms = bqMs(row.ts);
+  return { status: String(row.detail ?? '').split(': ')[0], at: ms == null ? null : new Date(ms).toISOString() };
+}
+
+/**
+ * The journal's newest hand-back at that PR and head: an inbox file may be gone by then (#2199).
+ * @param {number} pr @param {string} head @param {{ off?: () => boolean, read?: (sql: string) => Promise<any[]> }} [o] @returns {Promise<HandBack | null>}
+ */
+export async function journalHandBack(pr, head, { off = qualityOff, read = (sql) => query(sql, { token: gcloudToken() }) } = {}) {
+  if (off() || !/^[0-9a-f]{40}$/.test(head)) return null;
+  const sql = `SELECT detail, ts FROM \`{{project}}.{{dataset}}.car_events\` WHERE stage = '${HANDED_BACK}' AND pr = ${Number(pr)} AND head = '${head}' AND event_id NOT LIKE '%:refused:%' AND event_id NOT LIKE '%:running:%' AND ${ofRepo()} ORDER BY ts DESC LIMIT 1`;
+  const [row] = await read(sql);
+  return row ? handBackOfRow(row) : null;
+}
+
+/**
+ * The car's newest hand-back at that PR and head, matched as car-result.mjs's `readResult` does, from the inbox or else the
+ * journal; null when neither has one.
+ * @param {{ car: number, pr: number, head: string, repo: string, box: import('../lib/inbox.mjs').Inbox, journal?: typeof journalHandBack }} o
+ * @returns {Promise<HandBack | null>}
+ */
+export async function handBackAtHead({ car, pr, head, repo, box, journal = journalHandBack }) {
+  const file = await newestResult({ box, kind: CAR_RESULT, match: (f) => f.repo === repo && f.subject?.car === car && f.subject?.pr === pr && f.subject?.head === head });
+  if (!file) return journal(pr, head);
+  const main = (file.rows.car_events ?? []).find((r) => r.event_id === `${pr}:${HANDED_BACK}:${head}:${file.subject.hand_back}`);
+  return { status: String(main?.detail ?? '').split(': ')[0], at: file.produced_at ?? null };
+}
+
+/**
+ * The newest hand-back at the worktree's head and its branch's PR, by this script's `hand-back` in a child, the watch being
+ * synchronous; null with no PR, throws when the head, the PR, the inbox or the journal cannot be read (#2199).
+ * @param {number} car @param {string} wt @param {{ gh: typeof ghText, run: typeof spawnSync, env: NodeJS.ProcessEnv }} o
+ * @returns {HandBack | null}
+ */
+export function handBackOfCar(car, wt, { gh, run, env }) {
+  const git = (args) => run('git', ['-C', wt, ...args], { encoding: 'utf8', timeout: 30_000 });
+  const [branch, head] = [git(['rev-parse', '--abbrev-ref', 'HEAD']), git(['rev-parse', 'HEAD'])];
+  if (branch.status !== 0 || head.status !== 0) throw new Error(`the head of #${car} was not read`);
+  const pr = Number(gh(['pr', 'list', '--head', String(branch.stdout).trim(), '--state', 'all', '--json', 'number', '--jq', '.[0].number // empty']).trim());
+  if (!(pr > 0)) return null;
+  const r = run(process.execPath, [fileURLToPath(import.meta.url), 'hand-back', '--car', String(car), '--pr', String(pr), '--head', String(head.stdout).trim()], { env, encoding: 'utf8', timeout: 60_000 });
+  if (r.status !== 0) throw new Error(`the hand-backs of #${car} were not read (${String(r.stderr || r.signal || r.status).split('\n')[0].slice(0, 200)})`);
+  return JSON.parse(String(r.stdout));
+}
+
+/** This machine's readers. @param {{ prefix: string, primary: string, gh?: typeof ghText, run?: typeof spawnSync, env?: NodeJS.ProcessEnv }} o @returns {Io} */
+export function machineIo({ prefix, primary, gh = ghText, run = spawnSync, env = process.env }) {
   const worktreeOf = (car) => path.join(path.dirname(primary), `${prefix}${car}`);
   const prUpdated = (pr) => {
     try {
@@ -336,7 +417,13 @@ export function machineIo({ prefix, primary, gh = ghText, run = spawnSync }) {
       return null;
     }
   };
-  return { mtime: mtimeOf, prUpdated, logsAt: (car) => newest(path.join(worktreeOf(car), 'node_modules/.lane')), activity: (car) => activityOf(worktreeOf(car), { gh, run, tests: () => cacheDir('cloud-test') }) };
+  return {
+    mtime: mtimeOf,
+    prUpdated,
+    logsAt: (car) => newest(path.join(worktreeOf(car), 'node_modules/.lane')),
+    activity: (car) => activityOf(worktreeOf(car), { gh, run, tests: () => cacheDir('cloud-test') }),
+    handBack: (car) => handBackOfCar(car, worktreeOf(car), { gh, run, env }),
+  };
 }
 
 export const stateFile = (train, dir = stateDir()) => path.join(dir, `lane-watch-${Number(train)}.json`);
@@ -434,7 +521,15 @@ export function watchLines(w) {
   return [...lanes, ...steps, ...unknown, ...(w.flags.length ? w.flags.map((f) => `⛔ ${flagText(f)}`) : ['nothing flagged'])];
 }
 
-if (isMain(import.meta.url)) {
+if (isMain(import.meta.url) && process.argv[2] === 'hand-back') {
+  const { values: h } = parseArgs({ args: process.argv.slice(3), options: { car: { type: 'string' }, pr: { type: 'string' }, head: { type: 'string' } } });
+  try {
+    console.log(JSON.stringify(await handBackAtHead({ car: Number(h.car), pr: Number(h.pr), head: String(h.head), repo: repoOf(), box: openInbox() })));
+  } catch (error) {
+    process.stderr.write(`lane watch: the hand-backs were not read (${String(error?.message ?? error).split('\n')[0]})\n`);
+    process.exitCode = 3;
+  }
+} else if (isMain(import.meta.url)) {
   const { values: a } = parseArgs({ options: { train: { type: 'string' }, root: { type: 'string' }, json: { type: 'boolean', default: false } } });
   const train = Number(a.train);
   if (!Number.isInteger(train) || train <= 0 || (a.root !== undefined && !(Number(a.root) > 0))) {

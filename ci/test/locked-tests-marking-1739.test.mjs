@@ -19,6 +19,7 @@ import { bugFixSql, carNoteRefusal, markRefusal, newestBugFix } from '../../trai
 import { releaseCar } from '../../train/release-queue.mjs';
 import { armOf, CAR_LINES, carLines, carLineValues, effectiveValues, EXIT, settingsColumns, startCheck } from '../../train/settings.mjs';
 import { productRoot, systemPrefix } from '../../lib/system-root.mjs';
+import { restTrains } from './fixtures/rest-trains.mjs';
 
 process.env.RT_GCP_PROJECT = 'none';
 
@@ -58,8 +59,8 @@ test('[1739-08ee5f] journalled as car:<n>:bug_fix and car:<n>:locked_test, and t
   const gh = (/** @type {string[]} */ args) => {
     const q = args.find((a) => a.startsWith('query=')) ?? '';
     if (/issue\(number: 1739\) \{ subIssues/.test(q)) return JSON.stringify({ data: { repository: { issue: { subIssues: { nodes: cars.map((s) => ({ number: s.number, state: 'OPEN', body: s.body })) } } } } });
-    const nodes = [{ content: { number: 1739, title: 'Autopilot train: #1739', body: train, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } } }];
-    return JSON.stringify({ data: { board: { items: { pageInfo: { hasNextPage: false }, nodes } }, open: { issueCount: 0, nodes: [] }, closed: { nodes: [] }, blockers: { issues: { nodes: [] } } } });
+    // #2216: readAll over REST.
+    return restTrains({ board: [{ number: 1739, title: 'Autopilot train: #1739', body: train, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } }] })(args) ?? '{}';
   };
   const file = path.join(tmp('ingest'), STATE_FILE);
   const { written } = await ingestInputs({ read: () => readRoad({ gh: onceEach(gh), board: 'PVT_test' }), file, write: async () => {}, latest: async () => [], now: () => new Date('2026-11-27T10:00:00Z') });
@@ -83,8 +84,8 @@ function road(body, atGo, trainText) {
     if (/\bi\d+: issue\(/.test(q)) return repository({ i9593: { createdAt: '2026-11-26T08:00:00Z', lastEditedAt: null, body: atGo, userContentEdits: { nodes: [] } } });
     if (q.includes('userContentEdits')) return repository({ issue: { createdAt: '2026-11-26T08:00:00Z', author: { login: 'owner' }, body: trainText, userContentEdits: { pageInfo: { hasNextPage: false, endCursor: '1' }, nodes: [{ id: 'UCE_1', editedAt: '2026-11-26T09:00:00Z', editor: { login: 'owner' }, diff: trainText }] } } });
     if (/issue\(number: \d+\) \{ subIssues/.test(q)) return repository({ issue: { subIssues: { nodes: [{ number: 9593, state: 'OPEN', body }] } } });
-    const nodes = [{ content: { number: 9592, title: 'Autopilot train: #9592', body: trainText, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } } }];
-    return JSON.stringify({ data: { board: { items: { pageInfo: { hasNextPage: false }, nodes } }, open: { issueCount: 0, nodes: [] }, closed: { nodes: [] }, blockers: { issues: { nodes: [] } } } });
+    // #2216: readAll over REST.
+    return restTrains({ board: [{ number: 9592, title: 'Autopilot train: #9592', body: trainText, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } }] })(args) ?? '{}';
   };
   return { gh: onceEach(gh), issue: { body: trainText, roster: planRoster(trainText), cars: [9593], subIssues: [{ number: 9593, title: null, open: true }] } };
 }

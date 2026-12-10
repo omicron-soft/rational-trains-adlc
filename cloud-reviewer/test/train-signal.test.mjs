@@ -12,6 +12,7 @@ import { FIELD_IDS } from '../../quality/project-fields.mjs';
 import { trainBoard } from '../../quality/train-board.mjs';
 import { ambulanceAfterAmbulance, blocksNextTrain, commentBody, dependsOn, EXIT, FIELDS, goBoxes, headOf, idleNotice, isRetrospective, MARK, nextSaved, POST_BUDGET_MS, pendingMigrations, postUnposted, readLedger, run, runGate, sameComment, setState, signal, stateFile, summaryOf, tick, trainOf, unposted, withState } from '../../train/signal.mjs';
 import { productRoot, systemRoot } from '../../lib/system-root.mjs';
+import { restTrains } from '../../ci/test/fixtures/rest-trains.mjs';
 
 const root = productRoot();
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
@@ -228,21 +229,16 @@ test('#1873 a first train: condition 2 passes with no earlier train, and only th
   try {
     const at = { gate: () => ({ go: true, text: 'GO' }), dir, now: new Date('2026-10-29T12:00:00Z') };
     assert.equal(tick({ gh: fakeGh({ issues: () => [lone] }, []), ...at }).outcome, 'green');
-    assert.throws(() => tick({ gh: () => JSON.stringify({ data: {} }), ...at }), /the board could not be read/);
+    assert.throws(() => tick({ gh: () => JSON.stringify({ data: {} }), ...at }), /GitHub answered users\/\S+\/projectsV2\/\d+\/fields with no pages/);
+    // #2216: over REST every page is read, so a search short of its count is unreadable, never a train past it.
     const base = fakeGh({ issues: () => [lone] }, []);
-    const shaped = (shape) => (args, input) => {
-      const out = base(args, input);
-      if (!args.some((a) => a.includes('has:train-state'))) return out;
-      const d = JSON.parse(out);
-      shape(d.data);
-      return JSON.stringify(d);
-    };
-    const r = tick({ gh: shaped((d) => (d.open = { issueCount: 60, nodes: [] })), ...at });
-    assert.equal(r.outcome, 'red');
-    assert.match(r.line, /2\. no earlier train was found, so its arrival cannot be checked; the search for open trains returned 0 of 60/);
-    const full = tick({ gh: shaped((d) => (d.closed = { nodes: Array.from({ length: 50 }, (_, i) => ({ number: 5000 + i, body: 'no State line' })) })), ...at });
-    assert.match(full.line, /2\. no earlier train was found.*; the closed trains or the board were read only in part/);
-    assert.equal(tick({ gh: shaped((d) => (d.closed = { nodes: [{ number: 5000, body: 'no State line' }] })), ...at }).outcome, 'green', 'a closed page with room is whole');
+    const searched = (o) => (args, input) => restTrains({ board: [lone], ...o })(args) ?? base(args, input);
+    assert.throws(() => tick({ gh: searched({ count: { open: 60 } }), ...at }), /is:open in:title "Autopilot" was read only in part \(0 of 60\)/);
+    assert.throws(() => tick({ gh: searched({ incomplete: { closed: true } }), ...at }), /is:closed in:title "Autopilot" sort:updated-desc was read only in part \(its results incomplete\)/);
+    // The closed search is its newest 50 alone, as before: a full page is read in part.
+    const closed = Array.from({ length: 50 }, (_, i) => ({ number: 5000 + i, title: 'Autopilot train: an old one', state: 'CLOSED', body: 'no State line' }));
+    assert.match(tick({ gh: searched({ closed }), ...at }).line, /2\. no earlier train was found.*; the closed trains or the board were read only in part/);
+    assert.equal(tick({ gh: searched({ closed: closed.slice(1) }), ...at }).outcome, 'green', 'a closed page with room is whole');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -433,7 +429,9 @@ function fakeGh(state, log) {
   ];
   return (args, input) => {
     const q = (args.find((a) => a.startsWith('query=')) ?? '').slice(6);
-    if (q.includes('has:train-state')) return JSON.stringify({ data: { board: { items: { pageInfo: { hasNextPage: false }, nodes: state.issues().map((content) => ({ content })) } }, open: { nodes: [] }, blockers: { issues: { nodes: [] } } } });
+    // #2216: readAll over REST.
+    const rest = restTrains({ board: state.issues() })(args);
+    if (rest != null) return rest;
     if (q.includes('fields(first: 100)')) return JSON.stringify({ data: { node: { fields: { nodes: fields } } } });
     if (q.startsWith('mutation')) return log.push(['mutation', q]), '{}';
     if (q.includes('issue(number:')) {
@@ -664,7 +662,9 @@ function guardWorld(trains) {
   const set = (n, values) => w.items.set(n, { ...(w.items.get(n) ?? {}), ...values });
   w.gh = (args, input) => {
     const q = String(args.find((a) => String(a).startsWith('query=')) ?? '').slice(6);
-    if (q.includes('has:train-state')) return JSON.stringify({ data: { board: { items: { pageInfo: { hasNextPage: false }, nodes: trains.filter(onBoard).map((t) => ({ content: node(t) })) } }, open: { nodes: trains.filter((t) => !onBoard(t)).map(node) }, closed: { nodes: [] }, blockers: { issues: { nodes: [] } } } });
+    // #2216: readAll over REST; a train its title alone finds keeps its board item.
+    const rest = restTrains({ board: trains.filter(onBoard).map(node), items: trains.filter((t) => w.items.has(t.number)).map(node), open: trains.filter((t) => !onBoard(t)).map(node) })(args);
+    if (rest != null) return rest;
     if (q.includes('fields(first: 100)')) return JSON.stringify({ data: { node: { fields: { nodes: signalFields } } } });
     if (q.startsWith('query { node(')) return JSON.stringify({ data: { node: { options: w.options } } });
     if (q.includes('updateProjectV2Field(')) {

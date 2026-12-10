@@ -28,6 +28,8 @@ export interface Entry {
   fromEnvironment?: boolean;
   /** only rational-trains.env, never ~/.config/rt-train/ (every deployment reads those) */
   checkoutOnly?: boolean;
+  /** a team's key (#2193): its product file or the system's defaults set it; the environment's value is refused */
+  team?: boolean;
   /** its old name, still read as it with a notice; both set to different values are refused (#560) */
   was?: string;
 }

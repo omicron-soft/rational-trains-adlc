@@ -16,6 +16,7 @@ import { apply, collect as collectList, itemsOf, MARK, noteOf, parseList, planAp
 import { FIELDS } from '../../train/signal.mjs';
 import { collect as flagContext } from '../../ci/flag-context.mjs';
 import { OLD_WORKTREE_PREFIX } from '../../lib/product.mjs';
+import { restTrains } from '../../ci/test/fixtures/rest-trains.mjs';
 
 // Their transcripts are the first product's, whose prefix its product declares (the 0.8.0 update pins it, #1973).
 process.env.RT_WORKTREE_PREFIX = OLD_WORKTREE_PREFIX;
@@ -205,9 +206,11 @@ function world() {
     const a = args.join(' ');
     let m;
     if (a === 'api user --jq .login') return 'example-owner';
+    // #2216: readAll over REST.
+    const rest = restTrains({ board: [...issues.values()].filter((i) => i.fields).map(node), issues: [...issues.values()].map(node) })(args);
+    if (rest != null) return rest;
     if (args[0] === 'api' && args[1] === 'graphql') {
       const q = args.find((x) => x.startsWith('query='));
-      if (q.includes('has:train-state')) return JSON.stringify({ data: { board: { items: { pageInfo: { hasNextPage: false }, nodes: [...issues.values()].filter((i) => i.fields).map((i) => ({ content: node(i) })) } }, open: { nodes: [] }, blockers: { issues: { nodes: [] } } } });
       const one = q.match(/issue\(number: (\d+)\) \{ number title state body/);
       if (one) return JSON.stringify({ data: { repository: { issue: node(issues.get(Number(one[1]))) } } });
       if (q.startsWith('query=query($owner')) return JSON.stringify({ data: { repository: { issue: { url: url(Number(args.at(-1).slice(2))), projectItems: { nodes: [] } } } } });

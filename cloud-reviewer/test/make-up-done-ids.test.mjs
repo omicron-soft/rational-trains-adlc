@@ -10,6 +10,7 @@ import { IDS_ENFORCED, journalDoneIds, lintMakeUp } from '../../train/plan-lint.
 import { makeUpOf, planOf } from '../../train/dispatch.mjs';
 import { ingestInputs, onceEach, readRoad, STATE_FILE } from '../../train/ingest.mjs';
 import { trainInputsSql } from '../../quality/journal.mjs';
+import { restTrains } from '../../ci/test/fixtures/rest-trains.mjs';
 
 const R1 = '2026-11-23T10:00:00Z';
 const R2 = '2026-11-23T10:07:00Z';
@@ -108,8 +109,8 @@ test('#1509 a reworded car keeps its IDs: re-ingested, its revision alone is wri
     const gh = (/** @type {string[]} */ args) => {
       const q = args.find((a) => a.startsWith('query=')) ?? '';
       if (/issue\(number: 1900\) \{ subIssues/.test(q)) return JSON.stringify({ data: { repository: { issue: { subIssues: { nodes: [{ number: 9004, state: 'OPEN', body, updatedAt }] } } } } });
-      const nodes = [{ content: { number: 1900, title: 'Autopilot train: #1900', body: TRAIN, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } } }];
-      return JSON.stringify({ data: { board: { items: { pageInfo: { hasNextPage: false }, nodes } }, open: { issueCount: 0, nodes: [] }, closed: { nodes: [] }, blockers: { issues: { nodes: [] } } } });
+      // #2216: readAll over REST.
+      return restTrains({ board: [{ number: 1900, title: 'Autopilot train: #1900', body: TRAIN, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } }] })(args) ?? '{}';
     };
     const write = async (/** @type {any[]} */ rows) => void journal.push(...rows);
     return (await ingestInputs({ read: () => readRoad({ gh: onceEach(gh), ...stubs }), file, write, latest: async () => [], now: () => new Date(at) })).written.filter((v) => v.input.includes(':done'));
@@ -141,7 +142,9 @@ test('#1509 makeUpOf reads each car\'s updatedAt in the same query as its fields
     if (args[0] === 'pr') return '[]';
     if (q.includes('t: issue(number: 1900)')) return JSON.stringify({ data: { repository: { t: { milestone: { title: 'M' } }, ...Object.fromEntries(order.map((n) => [`c${n}`, carNode(n)])) } } });
     if (q.includes('issue(number: 1900)')) return JSON.stringify({ data: { repository: { issue: { id: 'I', number: 1900, title: 'Autopilot train: Done', state: 'OPEN', body: TRAIN, projectItems: { nodes: [] }, subIssues: { nodes: order.map((n) => ({ number: n, state: 'OPEN' })) } } } } });
-    if (q.includes('has:train-state')) return JSON.stringify({ data: { board: { items: { pageInfo: { hasNextPage: false }, nodes: [] } }, open: { issueCount: 0, nodes: [] }, closed: { nodes: [] }, blockers: { issues: { nodes: [] } } } });
+    // #2216: readAll over REST, an empty board.
+    const rest = restTrains({})(args);
+    if (rest != null) return rest;
     throw new Error(`unexpected gh ${args.join(' ').slice(0, 120)}`);
   };
   const repo = { head: () => 'f'.repeat(40), files: () => ['a.mjs'], resolve: () => 'e'.repeat(40), behind: () => 0, dateOf: () => null, changes: () => [], recent: () => [], version: () => '0.5.26.0' };

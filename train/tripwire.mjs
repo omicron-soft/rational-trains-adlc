@@ -2,9 +2,12 @@
 // The release queue's tripwire (#1980): a car whose diff changes CI, a migration or the merge and review policy, or adds
 // a skip marker to a test, waits for the owner whatever its reviewers said, read from its diff and the journal.
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 
+import { githubActions } from '../ci/policy/github-actions.mjs';
+import { ciRisks, riskText } from '../ci/policy/port.mjs';
 import { globRe } from '../lib/glob.mjs';
-import { loadSettings, NONE, PRODUCT_FILE, testGlobList } from '../lib/settings.mjs';
+import { GATE_NAMES, loadSettings, NONE, parseEnvLines, PRODUCT_FILE, SYSTEM_FILE, testGlobList } from '../lib/settings.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 import { gcloudToken, manualStepRow } from '../quality/journal.mjs';
 import { migrationsDir } from '../quality/migration-ledger.mjs';
@@ -19,12 +22,17 @@ import { readJournal } from './render.mjs';
 /** @typedef {import('./render.mjs').Step} Step */
 /** @typedef {{ kind: keyof typeof KINDS, path: string, line?: number }} Trip */
 
+/** #2193: the system's defaults, whose RT_AUTOPILOT a base without the product's own sets the mode by. */
+const DEFAULTS = 'settings.defaults.conf';
 /** What decides a merge: the queue and its checks, the tripwire and its matcher, the go's grant, Authority, the review policy; from the system's root. */
-const POLICY = Object.freeze(['instructions/release.md', 'instructions/reviews.md', 'lib/reviewers.mjs', 'lib/glob.mjs', 'train/release-queue.mjs', 'train/queue-*.mjs', 'train/tripwire.mjs', 'train/plan-digest.mjs', 'train/authority.mjs', 'train/signal.mjs', 'train/ingest.mjs']);
+const POLICY = Object.freeze(['instructions/release.md', 'instructions/reviews.md', 'lib/reviewers.mjs', 'lib/glob.mjs', 'train/release-queue.mjs', 'train/queue-*.mjs', 'train/tripwire.mjs', 'train/plan-digest.mjs', 'train/authority.mjs', 'train/signal.mjs', 'train/ingest.mjs', DEFAULTS]);
 const KINDS = Object.freeze({ workflow: 'a CI workflow', migration: 'a migration', policy: 'the merge and review policy', product: "the product's own paths (RT_TRIPWIRE_PATHS)", skip: 'a skip marker added to a test' });
 const SKIP = /\.(?:skip|skipIf|skipif|todo|fixme)\b(?:\s*\(|\.\w)|\bx(?:it|describe|test)\s*\(|\b(?:skip|todo)\s*:|\bmark\.skip\b/;
 const STEP = 'Tripwire ';
 const SHOWN = 3;
+/** #2193: the product file's keys whose change still holds under RT_AUTOPILOT=full, beside a gate dropped from RT_GATES. */
+const GUARDED = Object.freeze(['RT_OWNERS', 'RT_AUTOPILOT', 'RT_TRIPWIRE_PATHS']);
+const EVERY_GATE = Object.freeze([...GATE_NAMES.gates, ...GATE_NAMES.tools, ...GATE_NAMES.system]);
 
 const why = (/** @type {unknown} */ error) => String(error instanceof Error ? error.message : error).split('\n')[0].slice(0, 160);
 
@@ -108,6 +116,76 @@ export function expectedOf(car, inputs, owners) {
   return { ok: true, said: `#${car}'s **Tripwire:** expected line, in the go of ${grant[1]} by ${grant[2]}` };
 }
 
+/** @param {Sh} sh @param {string} rev @param {string} file @returns {string | null} */
+function shownAt(sh, rev, file) {
+  try {
+    return sh('git', ['show', `${rev}:${file}`]);
+  } catch {
+    return null;
+  }
+}
+
+/** A settings file's values, the last of a name winning; null where it cannot be read. @param {string | null} text */
+function valuesOf(text) {
+  try {
+    return new Map(parseEnvLines(text ?? '', PRODUCT_FILE).map((l) => [l.name, l.value]));
+  } catch {
+    return null;
+  }
+}
+
+/** @param {string | undefined} value */
+const gatesOf = (value) => (!value ? EVERY_GATE : value === NONE ? [] : value.split(' '));
+
+/** RT_GATES's change in words: a gate dropped, or a list set where unset ran every gate and the product's own tools. @param {Map<string, string>} was @param {Map<string, string>} now @param {string} file */
+function gatesRisk(was, now, file) {
+  if (!was.get('RT_GATES') && now.get('RT_GATES')) return [`${file} sets RT_GATES where unset ran every gate and tool, the product's own among them`];
+  const dropped = gatesOf(was.get('RT_GATES')).filter((g) => !gatesOf(now.get('RT_GATES')).includes(g));
+  return dropped.length ? [`${file} drops ${dropped.join(', ')} from RT_GATES`] : [];
+}
+
+/** #2193: a settings file's security changes, in words. @param {string | null} before @param {string | null} after @param {string} [file] @returns {string[]} */
+export function settingsRisks(before, after, file = PRODUCT_FILE) {
+  const [was, now] = [valuesOf(before), valuesOf(after)];
+  if (!was || !now) return [`${file} cannot be read on both sides`];
+  return [...gatesRisk(was, now, file), ...GUARDED.filter((k) => (was.get(k) ?? '') !== (now.get(k) ?? '')).map((k) => `${file} changes ${k}`)];
+}
+
+/**
+ * #2193: RT_AUTOPILOT as the car's base holds it, its product file's over the system's defaults (this copy's where the
+ * base has none), so no car changes its own mode; soft where it is unset or not a mode.
+ * @param {{ base: string, sh: Sh, prefix?: string, systemFile?: string }} o @returns {'soft' | 'full'}
+ */
+export function autopilotAt({ base, sh, prefix = systemPrefix(), systemFile = SYSTEM_FILE }) {
+  const own = () => (fs.existsSync(systemFile) ? fs.readFileSync(systemFile, 'utf8') : null);
+  const value = [shownAt(sh, base, PRODUCT_FILE), shownAt(sh, base, `${prefix}${DEFAULTS}`) ?? own()].map((t) => valuesOf(t)?.get('RT_AUTOPILOT')).find(Boolean);
+  return value === 'full' ? 'full' : 'soft';
+}
+
+/** #2193: what still holds a trip under RT_AUTOPILOT=full, in words. @param {{ trips: Trip[], base: string, head: string, sh: Sh, ciPolicy: import('../ci/policy/port.mjs').CiPolicy, prefix?: string }} o */
+function securityOf({ trips, base, head, sh, ciPolicy, prefix = systemPrefix() }) {
+  const files = [...new Set(trips.map((t) => t.path))];
+  const read = (/** @type {'base' | 'head'} */ side, /** @type {string} */ file) => shownAt(sh, side === 'base' ? base : head, file);
+  const settings = [PRODUCT_FILE, `${prefix}${DEFAULTS}`].filter((f) => files.includes(f)).flatMap((f) => settingsRisks(read('base', f), read('head', f), f));
+  return [...settings, ...ciRisks({ policy: ciPolicy, files, read }).map(riskText)];
+}
+
+/**
+ * #2193: the trip's reasons and whether it is routine: under RT_AUTOPILOT=full with no security change.
+ * @param {{ trips: Trip[], base: string, head: string, sh: Sh, autopilot?: 'soft' | 'full' | null, ciPolicy?: import('../ci/policy/port.mjs').CiPolicy }} o
+ */
+function modeOf({ trips, base, head, sh, autopilot, ciPolicy = githubActions }) {
+  const full = (autopilot ?? autopilotAt({ base, sh })) === 'full';
+  const security = full ? securityOf({ trips, base, head, sh, ciPolicy }) : [];
+  return { routine: full && !security.length, reasons: `${reasonsOf(trips)}${security.length ? `; under RT_AUTOPILOT=full, a security change: ${security.join('; ')}` : ''}` };
+}
+
+/** @param {string[] | null} owners */
+const whoOf = (owners) => (owners ? `RT_OWNERS: ${owners.join(', ')}` : 'RT_OWNERS is unset: whoever clears its step stands for the owner');
+
+/** #2193: a full mode's pass, its journal line naming the trip, the car and its touches. @param {number} car @param {string} reasons @param {Map<string, string>} inputs */
+const fullPass = (car, reasons, inputs) => ({ ok: true, said: 'RT_AUTOPILOT=full (no security change)', why: `RT_AUTOPILOT=full: ${reasons}; #${car}, its touches ${String(inputs.get(`plan:${car}:touches`) ?? 'unread').slice(0, 160)}` });
+
 /** A train's journal steps from the write copy; the queue's Authority hold reads them too (#1981). @param {number} train @returns {Promise<Step[]>} */
 export const journalSteps = async (train) => (await readJournal([train], { token: gcloudToken(), from: 'write' })).steps.get(train) ?? [];
 
@@ -146,38 +224,41 @@ async function writeStep(row, write, hold) {
 
 /**
  * The trip's new step: done on the owner's line in the go, else open.
- * @param {{ train: number, car: number, pr: number, key: string, trips: Trip[], all: Step[], expected: { ok: boolean, said: string }, owners: string[] | null, now: string }} o
+ * @param {{ train: number, car: number, pr: number, key: string, trips: Trip[], all: Step[], expected: { ok: boolean, said: string, why?: string }, owners: string[] | null, now: string }} o
  */
 function newStep({ train, car, pr, key, trips, all, expected, owners, now }) {
   const { id, ordinal } = nextAddedId(all, train);
   const kinds = [...new Set(trips.map((t) => KINDS[t.kind]))].join(', ');
-  const why = expected.ok ? `passed on ${expected.said}` : null;
-  return manualStepRow({ train, step: id, status: expected.ok ? 'done' : 'open', issue: train, ordinal, title: `${STEP}${key}: PR #${pr} of #${car} waits for the owner's decision on ${kinds}`, why, owner: owners ? owners.join(',') : 'owner', ts: now, kind: 'decision', source: 'tripwire', recordedAt: now });
+  const why = expected.why ?? (expected.ok ? `passed on ${expected.said}` : null);
+  const what = expected.why ? `changes ${kinds}, passed on ${expected.said}` : `waits for the owner's decision on ${kinds}`;
+  return manualStepRow({ train, step: id, status: expected.ok ? 'done' : 'open', issue: train, ordinal, title: `${STEP}${key}: PR #${pr} of #${car} ${what}`, why, owner: owners ? owners.join(',') : 'owner', ts: now, kind: 'decision', source: 'tripwire', recordedAt: now });
 }
 
 /**
  * The queue's last start hold into a train branch (#1980): a car its diff trips passes on a step the owner cleared or on
  * the owner's line in the go, else its step opens and the car is held; a car that trips nothing reads and writes nothing.
+ * Under RT_AUTOPILOT=full (#2193) a trip with no security change is journalled done and passes.
  * @param {{ car: number, train: number, pr: number, base: string, head: string, files: string[], sh: Sh, log: (line: string) => void, dryRun?: boolean,
  *   env?: NodeJS.ProcessEnv, owners?: string[] | null, kindOf?: (file: string) => Trip['kind'] | null, steps?: (train: number) => Promise<Step[]>,
- *   inputs?: (train: number) => Promise<Map<string, string>>, write?: (rows: Record<string, any>[]) => Promise<{ ok: boolean, error?: string }>, now?: string }} o
+ *   inputs?: (train: number) => Promise<Map<string, string>>, write?: (rows: Record<string, any>[]) => Promise<{ ok: boolean, error?: string }>, now?: string,
+ *   autopilot?: 'soft' | 'full' | null, ciPolicy?: import('../ci/policy/port.mjs').CiPolicy }} o
  */
-export async function checkTripwire({ car, train, pr, base, head, files, sh, log, dryRun = false, env = process.env, owners = ownersNow(), kindOf = pathTrips(), steps = journalSteps, inputs = trainInputs, write = writeSteps, now = new Date().toISOString() }) {
+export async function checkTripwire({ car, train, pr, base, head, files, sh, log, dryRun = false, env = process.env, owners = ownersNow(), kindOf = pathTrips(), steps = journalSteps, inputs = trainInputs, write = writeSteps, now = new Date().toISOString(), autopilot, ciPolicy }) {
   const trips = tripsOf({ files, kindOf, base, head, sh });
   if (!trips.length) return log('== tripwire: nothing in the diff trips it');
-  const reasons = reasonsOf(trips);
-  const who = owners ? `RT_OWNERS: ${owners.join(', ')}` : 'RT_OWNERS is unset: whoever clears its step stands for the owner';
+  const { routine, reasons } = modeOf({ trips, base, head, sh, autopilot, ciPolicy });
   /** @type {Hold} */
   const hold = (route) => {
-    throw Object.assign(new Error(`the tripwire holds PR #${pr} of #${car} for the owner (${who}): it changes ${reasons}. ${route}`), { step: 'start' });
+    throw Object.assign(new Error(`the tripwire holds PR #${pr} of #${car} for the owner (${whoOf(owners)}): it changes ${reasons}. ${route}`), { step: 'start' });
   };
-  if (qualityOff(env)) return hold("The journal is off here (RT_QUALITY_OFF=1), so no step records the owner's clearing: the owner merges it by hand.");
+  if (qualityOff(env)) return routine ? log(`== tripwire: ${reasons}; passed on RT_AUTOPILOT=full (no security change), and no step records it: the journal is off here (RT_QUALITY_OFF=1)`) : hold("The journal is off here (RT_QUALITY_OFF=1), so no step records the owner's clearing: the owner merges it by hand.");
   const key = keyOf(car, trips, head, sh);
   const all = await readOr(() => steps(train), `Train #${train}'s steps`, hold);
   const clear = (/** @type {string} */ id) => `the owner clears it with \`node ${systemPrefix()}train/manual-step.mjs --train ${train} --done ${id}\`, never a conductor or a lane, and the queue runs again`;
   const mine = all.find((s) => String(s.title).startsWith(`${STEP}${key}:`));
   if (mine) return onStep(mine, { reasons, hold, clear, log });
-  const expected = expectedOf(car, await readOr(() => inputs(train), `Train #${train}'s go`, hold), owners);
+  const go = await readOr(() => inputs(train), `Train #${train}'s go`, hold);
+  const expected = routine ? fullPass(car, reasons, go) : expectedOf(car, go, owners);
   const row = newStep({ train, car, pr, key, trips, all, expected, owners, now });
   if (!dryRun) await writeStep(row, write, hold);
   const step = dryRun ? 'a dry run writes no step' : `step ${row.step_id}`;

@@ -10,6 +10,7 @@ import { gcloudToken, manualStepRow } from '../quality/journal.mjs';
 import { record } from '../quality/record.mjs';
 import { changedMeanwhile, ingestSteps, openSteps, placeOf, readCloseOuts, readJournal, writeCloseOut } from './render.mjs';
 import { closeIfDone } from './close-out-close.mjs';
+import { autopilotNow } from './plan-digest.mjs';
 import { kindNote, kindOf, outsideKinds } from './step-kind.mjs';
 import { moveStatus } from '../quality/statuses.mjs';
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
@@ -43,6 +44,15 @@ function refuseJournalUpdate(action, title, blocks) {
   if (action === 'add' && kindOf(title, { blocks }) === 'journal_update') throw new Error(JOURNAL_UPDATE_REFUSED);
 }
 
+/** #2193: the mode a tripwire step was opened or passed under, said where the owner reads the steps. */
+const AUTOPILOT_SAID = Object.freeze({
+  soft: "RT_AUTOPILOT=soft (#2193): a tripwire step waits for the owner's --done unless the go carried the car's **Tripwire:** expected line",
+  full: 'RT_AUTOPILOT=full (#2193): a tripwire step opens only for a security change; any other trip is journalled done with its reason',
+});
+
+/** @param {'soft' | 'full'} [mode] */
+const autopilotLine = (mode = autopilotNow()) => `== ${AUTOPILOT_SAID[mode]}`;
+
 /** @param {Step[]} steps */
 function stepTable(steps) {
   const cell = (/** @type {unknown} */ v) => String(v ?? '—').replace(/\|/g, '\\|').replace(/\n/g, ' ');
@@ -53,9 +63,9 @@ function stepTable(steps) {
 
 /**
  * Never throws; `lines` is what it prints.
- * @param {{ train: number, action: 'list' | 'sync' | 'add' | 'done' | 'drop', step?: string | null, title?: string | null, why?: string | null, blocks?: string | null, owner?: string | null, gh?: typeof ghText, token?: string | null, tokenImpl?: () => string, queryImpl?: any, recordImpl?: (tables: Record<string, Record<string, any>[]>, opts?: any) => Promise<{ ok: boolean, error?: string }>, moveImpl?: import('./close-out-close.mjs').Move, setStateImpl?: import('./close-out-close.mjs').SetState, now?: string }} o
+ * @param {{ train: number, action: 'list' | 'sync' | 'add' | 'done' | 'drop', step?: string | null, title?: string | null, why?: string | null, blocks?: string | null, owner?: string | null, gh?: typeof ghText, token?: string | null, tokenImpl?: () => string, queryImpl?: any, recordImpl?: (tables: Record<string, Record<string, any>[]>, opts?: any) => Promise<{ ok: boolean, error?: string }>, moveImpl?: import('./close-out-close.mjs').Move, setStateImpl?: import('./close-out-close.mjs').SetState, now?: string, autopilot?: 'soft' | 'full' }} o
  */
-export async function manualStep({ train, action, step = null, title = null, why = null, blocks = null, owner = null, gh = ghText, token = null, tokenImpl = gcloudToken, queryImpl, recordImpl = record, moveImpl = moveStatus, setStateImpl, now = new Date().toISOString() }) {
+export async function manualStep({ train, action, step = null, title = null, why = null, blocks = null, owner = null, gh = ghText, token = null, tokenImpl = gcloudToken, queryImpl, recordImpl = record, moveImpl = moveStatus, setStateImpl, now = new Date().toISOString(), autopilot }) {
   /** @type {string[]} */
   const lines = [];
   try {
@@ -111,6 +121,7 @@ export async function manualStep({ train, action, step = null, title = null, why
       }
     } else lines.push(`== #${train} has no close-out yet: the steps live in the journal until it is filed`);
     if (action === 'list' || action === 'sync') {
+      lines.push(autopilotLine(autopilot));
       lines.push(steps.length ? stepTable(steps) : `== #${train}: no manual step recorded`);
       for (const o of openSteps(steps)) lines.push(`open: ${o}`);
       for (const s of steps.filter(outsideKinds)) lines.push(`!! ${kindNote(s)}`);

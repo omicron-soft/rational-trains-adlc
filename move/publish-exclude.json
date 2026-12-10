@@ -30,7 +30,9 @@
     { "path": "ci/test/taboo.test.mjs", "why": "the factory's debt test (#448): it reads the fence's list, which the export leaves out, and judges the factory's own debt (#2085)" },
     { "path": "ci/test/time-zone-68.test.mjs", "why": "it reads the fence's list, which the export leaves out: in the published tree it could not pass (#2085)" },
     { "path": "ci/test/railgun-baseline-923.test.mjs", "why": "it names the first product's repository, which quality/railgun-baseline.mjs knows by its sha256 alone (#842): the positive path is tested with the real name only (#2084, #2085)" },
-    { "path": "ci/test/factory-era-update-1969.test.mjs", "why": "it needs a release from before the public repository, which the public tree has none of: it installs the factory's last 0.7 release and updates it across the move to the public source (#2089)" }
+    { "path": "ci/test/factory-era-update-1969.test.mjs", "why": "it needs a release from before the public repository, which the public tree has none of: it installs the factory's last 0.7 release and updates it across the move to the public source (#2089)" },
+    { "path": ".github/dependabot.yml", "why": "the factory's own Dependabot: in the mirror it would open PRs nobody may merge, since a commit the publish did not write is foreign (#2200)" },
+    { "path": ".github/workflows/", "why": "the factory's own workflows, which no copy carries (#339): in the mirror they would run the factory's CI (#2200)" }
   ],
   "binary": [
     { "path": "docs/designs/plugin-ui/screenshots/", "why": "the plugin UI's screenshots, mock data, as the close-out's review read a sample of them by eye (#2057)" }

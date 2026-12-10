@@ -24,6 +24,7 @@ import { STATE_LINE } from '../../train/status/state-line.mjs';
 import { standIn } from '../../train/touches.mjs';
 import { CHANGELOG, entry, inDir, repo, shIn, trainCar, wn, WHATSNEW } from '../../cloud-reviewer/test/fixtures/queue-car.mjs';
 import { oneSide } from './fixtures/product.mjs';
+import { restTrains } from './fixtures/rest-trains.mjs';
 
 const TRAIN = 7;
 const CAR = 9;
@@ -67,8 +68,8 @@ function github(edits) {
       return repository({ issue: { createdAt: T0, author: { login: 'owner' }, body, userContentEdits: { pageInfo: { hasNextPage: false, endCursor: null }, nodes } } });
     }
     if (/issue\(number: \d+\) \{ subIssues/.test(q)) return repository({ issue: { subIssues: { nodes: [{ number: CAR, state: 'OPEN', body: '**Developer effort:** xhigh' }] } } });
-    const nodes = [{ content: { number: TRAIN, title: `Autopilot train: #${TRAIN}`, body, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } } }];
-    return JSON.stringify({ data: { board: { items: { pageInfo: { hasNextPage: false }, nodes } }, open: { issueCount: 0, nodes: [] }, closed: { nodes: [] }, blockers: { issues: { nodes: [] } } } });
+    // #2216: readAll over REST.
+    return restTrains({ board: [{ number: TRAIN, title: `Autopilot train: #${TRAIN}`, body, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } }] })(args) ?? '{}';
   };
   return { gh, issue: { body, roster: planRoster(body), cars: [CAR], subIssues: [{ number: CAR, title: null, open: true }] } };
 }

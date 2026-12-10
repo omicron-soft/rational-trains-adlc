@@ -9,6 +9,7 @@ import { criticalPath, lintMakeUp } from '../../train/plan-lint.mjs';
 import { makeUpOf, planOf } from '../../train/dispatch.mjs';
 import { lanesWhy } from '../../train/head-lines.mjs';
 import { productRoot, systemPrefix } from '../../lib/system-root.mjs';
+import { restTrains } from '../../ci/test/fixtures/rest-trains.mjs';
 
 const root = productRoot();
 const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
@@ -216,7 +217,9 @@ test('#1862 makeUpOf: bodies, the Lanes reason and the collaborators', () => {
     if (args[0] === 'api' && String(args[1]).endsWith('/collaborators')) return collaborators();
     if (q.includes('t: issue(number: 1900)')) return JSON.stringify({ data: { repository: { t: { milestone: { title: 'Phase 5' } }, c11: node } } });
     if (q.includes('issue(number: 1900)')) return JSON.stringify({ data: { repository: { issue: { id: 'I', number: 1900, title: 'Autopilot train: Night 0.5.50', state: 'OPEN', body, projectItems: { nodes: [] }, subIssues: { nodes: [{ number: 11, state: 'OPEN' }] } } } } });
-    if (q.includes('has:train-state')) return JSON.stringify({ data: { board: { items: { pageInfo: { hasNextPage: false }, nodes: [] } }, open: { issueCount: 0, nodes: [] }, closed: { nodes: [] }, blockers: { issues: { nodes: [] } } } });
+    // #2216: readAll over REST, an empty board.
+    const rest = restTrains({})(args);
+    if (rest != null) return rest;
     throw new Error(`unexpected gh ${args.join(' ').slice(0, 120)}`);
   };
   const repo = { head: () => 'f'.repeat(40), files: () => ['a/x.mjs'], resolve: () => 'e'.repeat(40), behind: () => 0, dateOf: () => null, changes: () => [], recent: () => [], version: () => '0.5.49.0' };

@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { notOwner, ownersOf } from '../lib/code-host/github/owners.mjs';
 import { deploymentOf, dispatcherWorktree, stateDir } from '../lib/files.mjs';
 import { lockCommand } from '../lib/lock.mjs';
-import { loadSettings, primaryCheckout, PRODUCT_FILE } from '../lib/settings.mjs';
+import { loadSettings, primaryCheckout, PRODUCT_FILE, REPO_ROOT, TEST_REAL_HOME } from '../lib/settings.mjs';
 import { productRoot, systemPrefix } from '../lib/system-root.mjs';
 import { querySync } from '../quality/journal-sync.mjs';
 import { qualityOff } from '../quality/record.mjs';
@@ -47,6 +47,20 @@ export function coveredOf(inputs) {
   return new Map([...out].sort(byName));
 }
 
+/** #2196: the sub-issues closed, the finished cars, as ingest.mjs reads them. */
+export const SUBS_CLOSED = 'subs_closed';
+/** #2196: a car's own word on itself, its **Tripwire:** line, which a finished car no longer carries into the plan. */
+const MARK = /^effective:(\d+):tripwire$/;
+
+/** @param {Map<string, string>} inputs */
+const finishedOf = (inputs) => new Set(String(inputs.get(SUBS_CLOSED) ?? '').split(' ').filter((c) => /^\d+$/.test(c)));
+
+/** @param {Map<string, string>} plan @param {Set<string>} finished */
+const unmarked = (plan, finished) => new Map([...plan].filter(([k]) => !finished.has(MARK.exec(k)?.[1] ?? '')));
+
+/** #2196: the plan now, one reading for the grant, the queue and the snapshot: what the digest covers, less a finished car's marks. @param {Map<string, string>} inputs */
+export const planNow = (inputs) => coveredOf(unmarked(inputs, finishedOf(inputs)));
+
 /** @param {Map<string, string>} covered */
 export const digestOf = (covered) => crypto.createHash('sha256').update([...covered].sort(byName).map(([k, v]) => `${k}=${v}`).join('\n')).digest('hex').slice(0, 16);
 
@@ -63,7 +77,7 @@ export const grantValue = (g) => `digest ${g.digest} at ${g.at} by ${g.by ?? 'un
 export const unestablishedValue = (g) => `unestablished at ${g.at} by ${g.by ?? 'unknown'}: ${g.why}`;
 
 /** #2105: the way back from a moved plan, its digest now named. @param {string} digest */
-const fresh = (digest) => `the go approves a plan, not a train: tick \`Plan digest: ${digest}\` under "Before the start", one line; or untick one box and tick it again`;
+const fresh = (digest) => `a fresh go is needed: the go approves a plan, not a train: tick \`Plan digest: ${digest}\` under "Before the start", one line; or untick one box and tick it again`;
 
 /** #1979: RT_OWNERS, read anew at each call; null where it is unset. @param {(key: string) => string | null} [get] */
 export const ownersNow = (get = (key) => loadSettings().get(key)) => ownersOf(get('owners'));
@@ -78,11 +92,50 @@ export function refusedAuthor(by, owners) {
 }
 
 /**
- * The recorded go against the plan the rows say now: ok, or why not, in words for the signal's G and the queue.
- * @param {Map<string, string>} inputs @param {{ train: number, owners?: string[] | null }} o @returns {{ ok: boolean, text: string }}
+ * #2193: RT_AUTOPILOT; soft, the stricter mode, where it is unset or its read is refused. Under a test (RT_TEST_REAL_HOME) this
+ * checkout's own product file gives it no value: its tests were written in soft, and no environment pins a team's key.
+ * @param {() => import('../lib/settings.mjs').Settings} [settings] @returns {'soft' | 'full'}
  */
-export function goVerdict(inputs, { train, owners = ownersNow() }) {
-  const now = coveredOf(inputs);
+export function autopilotNow(settings = loadSettings) {
+  try {
+    const s = settings();
+    const found = s.resolve('autopilot');
+    const tested = process.env[TEST_REAL_HOME] && found?.file === path.join(REPO_ROOT, PRODUCT_FILE);
+    return (tested ? s.atLevel('autopilot', 'system') : found?.value) === 'full' ? 'full' : 'soft';
+  } catch {
+    return 'soft';
+  }
+}
+
+/** #2193: an input whose move is the owner's own go box again: the lane number, a train's model. */
+const OWNERS_INPUT = /^(?:lanes|plan:[a-z]+_model)$/;
+
+/** @param {Map<string, string>} plan */
+const carsOf = (plan) => new Set(String(plan.get(CARS) ?? '').split(' ').filter((c) => /^\d+$/.test(c)));
+
+/**
+ * #2193: why a move of the plan since the go is wholesale, or null for a routine one: a car's touches, depends and settings
+ * lines, and cars added or moved out up to half of those the go approved.
+ * @param {Map<string, string>} approved @param {Map<string, string>} now @returns {string | null}
+ */
+export function wholesaleOf(approved, now) {
+  const keys = [...new Set([...approved.keys(), ...now.keys()])].filter((k) => approved.get(k) !== now.get(k));
+  const owners = keys.filter((k) => OWNERS_INPUT.test(k));
+  if (owners.length) return `${owners.join(', ')} changed`;
+  const [was, is] = [carsOf(approved), carsOf(now)];
+  const changed = [...was].filter((c) => !is.has(c)).length + [...is].filter((c) => !was.has(c)).length;
+  if (changed * 2 > was.size) return `${changed} cars added or moved out, more than half of the ${was.size} it approved`;
+  const unread = keys.filter((k) => now.get(k) === 'unread');
+  return unread.length ? `${unread.join(', ')} could not be read` : null;
+}
+
+/**
+ * The recorded go against the plan the rows say now: ok, or why not, in words for the signal's G and the queue. Under
+ * RT_AUTOPILOT=full (#2193) a routine move since the go passes, named.
+ * @param {Map<string, string>} inputs @param {{ train: number, owners?: string[] | null, autopilot?: 'soft' | 'full' }} o @returns {{ ok: boolean, text: string }}
+ */
+export function goVerdict(inputs, { train, owners = ownersNow(), autopilot = autopilotNow() }) {
+  const now = planNow(inputs);
   const edit = inputs.get(GO_EDIT);
   if (edit == null) return { ok: false, text: `train #${train}'s go is not in the journal yet: the station's next tick records it` };
   if (edit === 'none') return { ok: false, text: `train #${train}'s go is withdrawn (a go box is unticked): ticking it again gives a fresh go` };
@@ -92,12 +145,17 @@ export function goVerdict(inputs, { train, owners = ownersNow() }) {
   const refused = refusedAuthor(/ by ([^\s:]+)/.exec(grant)?.[1], owners);
   if (refused) return { ok: false, text: `train #${train}'s go was ${refused}: a fresh go from one of them, a box unticked and ticked again` };
   if (grant.startsWith('unestablished')) return { ok: false, text: `train #${train}'s go is ${grant}; the plan now is digest ${digestOf(now)}: ${fresh(digestOf(now))}` };
-  const approved = planOf(inputs.get(`${PLAN}${edit}`));
+  const recorded = planOf(inputs.get(`${PLAN}${edit}`));
+  const approved = recorded && unmarked(recorded, finishedOf(inputs));
   const said = /^digest (\S+) at (\S+) by (\S+)$/.exec(grant);
   if (!approved || !said) return { ok: false, text: `train #${train}'s grant for edit ${edit} cannot be read (${grant.slice(0, 80)})` };
   const moved = movedOf(approved, now);
-  if (moved.length) return { ok: false, text: `train #${train}'s plan moved after the go of ${said[2]} by @${said[3]} (digest ${said[1]}, now ${digestOf(now)}): ${moved.join('; ')}. ${fresh(digestOf(now))}` };
-  return { ok: true, text: `given by @${said[3]} at ${said[2]} (edit ${edit}), plan digest ${said[1]}, unchanged since` };
+  const given = `given by @${said[3]} at ${said[2]} (edit ${edit}), plan digest ${said[1]}`;
+  if (!moved.length) return { ok: true, text: `${given}, unchanged since` };
+  const wholesale = autopilot === 'full' ? wholesaleOf(approved, now) : null;
+  if (autopilot === 'full' && !wholesale) return { ok: true, text: `${given}; the plan moved since in routine ways, which RT_AUTOPILOT=full lets pass (#2193): ${moved.join('; ')}` };
+  const why = wholesale ? ` RT_AUTOPILOT=full lets a routine move pass, and this one is wholesale: ${wholesale}.` : '';
+  return { ok: false, text: `train #${train}'s plan moved after the go of ${said[2]} by @${said[3]} (digest ${said[1]}, now ${digestOf(now)}): ${moved.join('; ')}.${why} ${fresh(digestOf(now))}` };
 }
 
 /** @param {string | undefined} json @returns {Map<string, string> | null} */

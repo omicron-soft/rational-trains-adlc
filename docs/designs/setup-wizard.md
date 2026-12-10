@@ -100,7 +100,7 @@ from the wizard without a terminal, and a `yes` command only on its relayed
      `rational-trains/train/update.mjs`); the install branch is there already;
      or its git ignores a file the commit would hold.
    - **The copy** is `ci/copy-refresh.mjs`'s, at `--to` or the newest
-     `v<x.y.z>` tag of `--source` (default `omicron-soft/rational-trains-adlc`);
+     `v<x.y.z>` tag of `--source` (default `rational-delivery/rational-trains`);
      `--from` fetches it from another URL or path. A fetch refused for
      credentials reads "the system's repository is private: gh auth
      setup-git, and ask for read access".

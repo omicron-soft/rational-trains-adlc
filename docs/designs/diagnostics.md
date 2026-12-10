@@ -33,13 +33,13 @@ it.
 
 **A vulnerability** never goes into an issue. `.github/SECURITY.md`, which
 GitHub shows on the repository's Security tab, sends it through the private
-vulnerability reporting of the public repository, `omicron-soft/rational-trains-adlc`,
+vulnerability reporting of the public repository, `rational-delivery/rational-trains`,
 where only the maintainers read it, and by email to `dev@omicron.software`
 until that form is switched on (#1067). The export carries the file there
 (`move/paths.mjs` publishes `.github/`); this factory repository stays private.
 Switching the form on is the owner's step after the public repository exists,
-train #1985's Manual line: `gh api --method PUT repos/omicron-soft/rational-trains-adlc/private-vulnerability-reporting`,
-then `gh api repos/omicron-soft/rational-trains-adlc/private-vulnerability-reporting`
+train #1985's Manual line: `gh api --method PUT repos/rational-delivery/rational-trains/private-vulnerability-reporting`,
+then `gh api repos/rational-delivery/rational-trains/private-vulnerability-reporting`
 reads back `{"enabled":true}`. No car does it.
 
 Both files are the factory's own. A copy of the system never carries them:

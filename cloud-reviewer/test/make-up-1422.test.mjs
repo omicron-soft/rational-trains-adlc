@@ -17,6 +17,7 @@ import { touchCells } from '../../train/release-queue.mjs';
 import { whatsNewOf } from '../../train/train-release.mjs';
 import { productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
 import { productLabel } from '../../lib/product.mjs';
+import { restTrains } from '../../ci/test/fixtures/rest-trains.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = productRoot();
@@ -385,7 +386,8 @@ test('#1422 the command line over a stand-in', () => {
   for (const bad of [['--stand-in', green, '--post'], ['--stand-in', green, '--json', '--comment'], [], ['--train', 'x'], ['--train', '1', '--stand-in', green]]) assert.equal(run(...bad).status, 64, bad.join(' '));
 });
 
-test('#1728 #801 the size line: ❌ with none or over the cap (250) from 2026-11-05, ⚠️ before, ✅ at 120 and for large; a configured cap honoured', () => {
+// protects: [2141-fa9f59] a car over the cap told to split while it is within RT_CAR_SPLIT_CODE_LINES, or one over the threshold told only to say large
+test('#1728 #801 [2141-fa9f59] the size line: ❌ with none or over the cap (250) from 2026-11-05, ⚠️ before, ✅ at 120 and for large; a configured cap and split threshold honoured', () => {
   assert.equal(SIZE_ENFORCED, '2026-11-05');
   const base = factsOf(CHAINED);
   const [none, over, fine, large, edge, shape] = base.plan.order;
@@ -395,11 +397,11 @@ test('#1728 #801 the size line: ❌ with none or over the cap (250) from 2026-11
     const read = carLines(lines[c], Number(c));
     return [c, { ...car, size: read.set.size ?? null, refused: read.refused }];
   }));
-  const after = lintMakeUp({ ...base, cars }, { now: new Date('2026-11-05T00:00:00Z') });
+  const after = lintMakeUp({ ...base, cars }, { now: new Date('2026-11-05T00:00:00Z'), cap: 250, split: 450 });
   const text = (r, level) => r.sections[2].items.filter((i) => i.level === level).map((i) => i.text);
   assert.deepEqual(errorsOf(after), [
     `#${none} (car ${none}): no **Size:** line: \`about N code lines\` without comments and blank lines, or \`large\` with its reason (train-groom, step 1)`,
-    `#${over} (car ${over}): **Size:** about 300 code lines, over 250: split it, or say \`large\` with the reason`,
+    `#${over} (car ${over}): **Size:** about 300 code lines, over 250 and at most the split threshold 450 (\`RT_CAR_SPLIT_CODE_LINES\`): keep it whole and say \`large\` with the reason; do not split it`,
     `#${shape} (car ${shape}): its **Size:** line says "small", which is not allowed (it takes ${carLines(lines[shape], 1).refused[0].takes})`,
   ]);
   assert.ok(text(after, 'ok').some((t) => t.startsWith(`#${fine} `) && t.includes(' · about 120 code lines · ')));
@@ -411,16 +413,21 @@ test('#1728 #801 the size line: ❌ with none or over the cap (250) from 2026-11
 
   const roomier = lintMakeUp({ ...base, cars }, { now: new Date('2026-11-05T00:00:00Z'), cap: 500 });
   assert.ok(text(roomier, 'ok').some((t) => t.startsWith(`#${over} `) && t.includes(' · about 300 code lines · ')), '#801: a cap of 500 takes 300');
-  const tighter = lintMakeUp({ ...base, cars }, { now: new Date('2026-11-05T00:00:00Z'), cap: 100 });
-  assert.ok(errorsOf(tighter).includes(`#${fine} (car ${fine}): **Size:** about 120 code lines, over 100: split it, or say \`large\` with the reason`), '#801: the message names the cap');
+  const tighter = lintMakeUp({ ...base, cars }, { now: new Date('2026-11-05T00:00:00Z'), cap: 100, split: 200 });
+  assert.ok(errorsOf(tighter).includes(`#${fine} (car ${fine}): **Size:** about 120 code lines, over 100 and at most the split threshold 200 (\`RT_CAR_SPLIT_CODE_LINES\`): keep it whole and say \`large\` with the reason; do not split it`), '#801: the message names the cap');
+  assert.ok(errorsOf(tighter).includes(`#${over} (car ${over}): **Size:** about 300 code lines, over the split threshold 200 (\`RT_CAR_SPLIT_CODE_LINES\`): split it into cars that each stand alone, or say \`large\` with the reason on the owner's word`), '#2141: over the threshold, a split');
+  assert.ok(errorsOf(tighter).some((t) => t.startsWith(`#${edge} `) && t.includes('over the split threshold 200')), '#2141: 250 is over a threshold of 200 too');
+  const belowCap = lintMakeUp({ ...base, cars }, { now: new Date('2026-11-05T00:00:00Z'), cap: 280, split: 200 });
+  assert.ok(errorsOf(belowCap).some((t) => t.startsWith(`#${over} `) && t.includes('over the split threshold 280')), '#2141: a threshold under the cap reads as the cap');
+  assert.ok(text(lintMakeUp({ ...base, cars }, { now: new Date('2026-11-05T00:00:00Z'), cap: 250, split: 300 }), 'error').some((t) => t.startsWith(`#${over} `) && t.includes('at most the split threshold 300')), '#2141: at the threshold, still whole');
 
-  const before = lintMakeUp({ ...base, cars }, { now: new Date('2026-11-04T23:59:59Z') });
+  const before = lintMakeUp({ ...base, cars }, { now: new Date('2026-11-04T23:59:59Z'), cap: 250, split: 450 });
   assert.deepEqual(errorsOf(before), []);
   assert.equal(before.ready, true);
   const warned = text(before, 'warn');
   assert.equal(warned.length, 3, warned.join('\n'));
   for (const c of [none, over, shape]) assert.ok(warned.some((t) => t.startsWith(`#${c}: `) && t.endsWith('; refuses from 2026-11-05')), `#${c}`);
-  assert.match(makeUpComment(before), new RegExp(`^- ⚠️ #${over}: \\*\\*Size:\\*\\* about 300 code lines, over 250: .*; refuses from 2026-11-05$`, 'm'));
+  assert.match(makeUpComment(before), new RegExp(`^- ⚠️ #${over}: \\*\\*Size:\\*\\* about 300 code lines, over 250 and at most .*; refuses from 2026-11-05$`, 'm'));
 });
 
 test('#1422 makeUpOf: the facts, read once', () => {
@@ -432,7 +439,9 @@ test('#1422 makeUpOf: the facts, read once', () => {
     if (args[0] === 'pr') return JSON.stringify([{ number: 1160, title: 'x', headRefName: 'feat/1159-x', isDraft: true }]);
     if (q.includes('t: issue(number: 1420)')) return JSON.stringify({ data: { repository: { t: { milestone: { title: 'Phase 5' } }, ...Object.fromEntries(order.map((n) => [`c${n}`, carNode(n, n === 1029 ? null : 'medium')])) } } });
     if (q.includes('issue(number: 1420)')) return JSON.stringify({ data: { repository: { issue: { id: 'I', number: 1420, title: 'Autopilot train: Honest Numbers 0.5.27', state: 'OPEN', body, projectItems: { nodes: [] }, subIssues: { nodes: order.map((n) => ({ number: n, state: 'OPEN' })) } } } } });
-    if (q.includes('has:train-state')) return JSON.stringify({ data: { board: { items: { pageInfo: { hasNextPage: false }, nodes: [{ content: { number: 1420, title: 'Autopilot train: x', state: 'OPEN', body, projectItems: { nodes: [] }, subIssues: { nodes: [] } } }, { content: { number: 1351, title: 'Autopilot train: y', state: 'OPEN', body: '**Version:** 0.5.26.\n**State:** arrived', projectItems: { nodes: [] }, subIssues: { nodes: [] } } }] } }, open: { issueCount: 0, nodes: [] }, closed: { nodes: [] }, blockers: { issues: { nodes: [] } } } });
+    // #2216: readAll over REST.
+    const rest = restTrains({ board: [{ number: 1420, title: 'Autopilot train: x', state: 'OPEN', body, projectItems: { nodes: [] }, subIssues: { nodes: [] } }, { number: 1351, title: 'Autopilot train: y', state: 'OPEN', body: '**Version:** 0.5.26.\n**State:** arrived', projectItems: { nodes: [] }, subIssues: { nodes: [] } }] })(args);
+    if (rest != null) return rest;
     throw new Error(`unexpected gh ${args.join(' ').slice(0, 120)}`);
   };
   const repo = { head: () => 'f'.repeat(40), files: () => ['rational-trains/ci/static/run.mjs', 'VERSION'], resolve: () => 'e'.repeat(40), behind: () => 0, dateOf: () => null, changes: () => [], recent: () => [], version: () => '0.5.26.0' };

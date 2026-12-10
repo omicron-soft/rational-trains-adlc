@@ -3,11 +3,11 @@
 ## Reporting a vulnerability
 
 Report a vulnerability in Rational Trains privately, in the public repository
-[`omicron-soft/rational-trains-adlc`](https://github.com/omicron-soft/rational-trains-adlc),
+[`rational-delivery/rational-trains`](https://github.com/rational-delivery/rational-trains),
 through **GitHub's private vulnerability reporting**: its
-[**Security** tab](https://github.com/omicron-soft/rational-trains-adlc/security),
+[**Security** tab](https://github.com/rational-delivery/rational-trains/security),
 then **Report a vulnerability**
-([the form](https://github.com/omicron-soft/rational-trains-adlc/security/advisories/new)).
+([the form](https://github.com/rational-delivery/rational-trains/security/advisories/new)).
 The report reaches the maintainers alone, and stays private until a fix is
 released.
 

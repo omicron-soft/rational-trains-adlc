@@ -15,6 +15,7 @@ import { lintMakeUp } from '../../train/plan-lint.mjs';
 import { planOrder, planRoster, readManual } from '../../quality/project-fields.mjs';
 import { readJournal, readTailJournal } from '../../train/render.mjs';
 import { productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
+import { restTrains } from './fixtures/rest-trains.mjs';
 
 const root = productRoot();
 const AT = '2026-10-30T12:00:00.000Z';
@@ -54,9 +55,11 @@ function github(trains) {
       const t = trains.find((x) => x.number === Number(tails[1]));
       return JSON.stringify({ data: { repository: { issue: { subIssues: { nodes: (t?.tails ?? []).map((s) => ({ number: s.number, state: s.open ? 'OPEN' : 'CLOSED', body: s.body, updatedAt: s.updatedAt })) } } } } });
     }
-    asked.push('trains');
-    const nodes = trains.map((t) => ({ content: { number: t.number, title: `Autopilot train: #${t.number}`, body: t.body, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } } }));
-    return JSON.stringify({ data: { board: { items: { pageInfo: { hasNextPage: false }, nodes } }, open: { issueCount: 0, nodes: [] }, closed: { nodes: [] }, blockers: { issues: { nodes: [] } } } });
+    // #2216: readAll's reads over REST, said once as the board's vehicles; any other call as before.
+    const board = trains.map((t) => ({ number: t.number, title: `Autopilot train: #${t.number}`, body: t.body, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } }));
+    const rest = restTrains({ board })(args);
+    if (rest == null || args.some((a) => String(a).includes('/items?q=has:'))) asked.push('trains');
+    return rest ?? '{}';
   };
   return { gh, asked };
 }

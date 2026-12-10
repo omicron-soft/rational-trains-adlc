@@ -11,6 +11,7 @@ import { loadProduct, NONE, productFact } from '../lib/product.mjs';
 import { selfMatchingWait } from '../lib/self-matching.mjs';
 import { prompt } from '../lib/prompts.mjs';
 import { isMainModule, loadSettings, primaryCheckout, REPO_ROOT } from '../lib/settings.mjs';
+import { autopilotNow } from './plan-digest.mjs';
 import { worktreePrefix } from '../quality/sessions.mjs';
 import { productRoot, systemPrefix } from '../lib/system-root.mjs';
 import { managerOf } from '../ci/runner-tag.mjs';
@@ -109,8 +110,8 @@ function testWords(source, rt) {
   return { testStep: testStep(source, rt), testSource: ci };
 }
 
-/** @param {{ car: string, title: string, branch: string, version: string, body: string, primary?: string, appDir?: string, installCommand?: string | null, prepareCommand?: string | null, prepareOutputs?: string | null, manager?: 'pnpm' | 'npm' | null, testSource?: string | null }} o */
-export function briefText({ car, title, branch, version, body, primary = primaryCheckout(REPO_ROOT) ?? REPO_ROOT, appDir = loadProduct().appDir, installCommand = productFact('installCommand'), prepareCommand = productFact('prepareCommand'), prepareOutputs = productFact('prepareOutputs'), manager, testSource = loadSettings().get('testSource') }) {
+/** @param {{ car: string, title: string, branch: string, version: string, body: string, primary?: string, appDir?: string, installCommand?: string | null, prepareCommand?: string | null, prepareOutputs?: string | null, manager?: 'pnpm' | 'npm' | null, testSource?: string | null, autopilot?: 'soft' | 'full' }} o */
+export function briefText({ car, title, branch, version, body, primary = primaryCheckout(REPO_ROOT) ?? REPO_ROOT, appDir = loadProduct().appDir, installCommand = productFact('installCommand'), prepareCommand = productFact('prepareCommand'), prepareOutputs = productFact('prepareOutputs'), manager, testSource = loadSettings().get('testSource'), autopilot = autopilotNow() }) {
   const worktree = path.join(path.dirname(primary), `${worktreePrefix()}${car}`);
   const prepare = prepareCommand == null || prepareCommand === NONE ? null : prepareCommand;
   const pm = manager !== undefined ? manager : installCommand == null ? lockfileManager(productRoot(), prepare) : 'npm';
@@ -118,7 +119,7 @@ export function briefText({ car, title, branch, version, body, primary = primary
   const install = installCommand === NONE ? 'none (no install: the product installs nothing)' : installCommand != null ? `${installCommand} (run in ${worktree})` : byLockfile;
   const made = prepareOutputs == null || prepareOutputs === NONE ? '' : `, which makes ${prepareOutputs.split(' ').join(', ')}`;
   const preparation = prepare == null ? '' : `- the preparation after the install as ${prepare} (run in ${worktree})${made}, before any test;`;
-  const values = { car, title, branch, version, worktree, install, preparation, ...testWords(testSource, systemPrefix()), rt: systemPrefix(), envFrom: path.join(primary, appDir, '.env'), envTo: path.join(worktree, appDir, '.env'), body: body.replace(/\n+$/, '') };
+  const values = { car, title, branch, version, worktree, install, preparation, ...testWords(testSource, systemPrefix()), rt: systemPrefix(), envFrom: path.join(primary, appDir, '.env'), envTo: path.join(worktree, appDir, '.env'), autopilot, body: body.replace(/\n+$/, '') };
   return `${prompt('lane/brief', values)}\n`;
 }
 

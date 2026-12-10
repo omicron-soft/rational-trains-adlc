@@ -30,7 +30,7 @@ import { carLineValues, effectiveValues, inheritedOf } from './settings.mjs';
 import { normalTouches, plannedTouches } from './release-queue.mjs';
 import { doneValues } from './done-ids.mjs';
 import { authorityEdit, bodiesAt, byVersion, goEdit, readInputs, readLedger, readTails, stateFile } from './signal.mjs';
-import { CARS, coveredOf, digestOf, GO_EDIT, GRANT, grantValue, immutable, ownersNow, PLAN as GO_PLAN, refusedAuthor, unestablishedValue } from './plan-digest.mjs';
+import { CARS, digestOf, GO_EDIT, GRANT, grantValue, immutable, ownersNow, PLAN as GO_PLAN, planNow, refusedAuthor, SUBS_CLOSED, unestablishedValue } from './plan-digest.mjs';
 import { AUTHORITY_EDIT, authorityRead, authorityValues, goComplete } from './authority.mjs';
 import { stopOf, stopValues } from './status/go-wait.mjs';
 import { MARK as REVIEWS_READ, REVIEW, reviewValues } from './status/closeout-reviews.mjs';
@@ -202,7 +202,7 @@ function goContext({ since = null, configFile = null, saveRun = true, nowMs = Da
 }
 
 /** @param {Inputs[number]} t @param {ReturnType<typeof readTrain> | null} issue @param {string | null | undefined} state @param {ReturnType<typeof goContext>} go */
-const grantFor = (t, issue, state, go) => ('go' in t ? grantRead(t.train, { ...go, boxes: t.go ?? null, state, subs: issue?.cars ?? null }) : undefined);
+const grantFor = (t, issue, state, go) => ('go' in t ? grantRead(t.train, { ...go, boxes: t.go ?? null, state, subs: issue?.cars ?? null, closed: closedOf(issue) }) : undefined);
 
 /** #1981: Authority, read beside the go. @param {Inputs[number]} t @param {string | null | undefined} state @param {ReturnType<typeof goContext>} go */
 const authorityFor = (t, state, go) => ('go' in t ? authorityRead(t.train, { boxes: t.go ?? null, state, kept: go.kept, since: go.since, edits: go.authorityImpl }) : undefined);
@@ -235,10 +235,10 @@ const GO_SEEN = 'go_seen';
  * #1592: the go as this tick reads it; undefined for a train running since before the go was recorded, or off the road.
  * @param {number} train
  * @param {{ boxes: { name: string, ticked: boolean }[] | null, state: string | null | undefined, kept: Record<string, string> | null, since: number | null, steady: number,
- *   subs: number[] | null, inherited: Record<string, unknown> | null, owners: string[] | null, editsImpl: typeof goEdit, bodiesImpl: typeof bodiesAt }} o
+ *   subs: number[] | null, closed: number[] | null, inherited: Record<string, unknown> | null, owners: string[] | null, editsImpl: typeof goEdit, bodiesImpl: typeof bodiesAt }} o
  * @returns {Grant | undefined}
  */
-function grantRead(train, { boxes, state, kept, since, steady, subs, inherited, owners, editsImpl, bodiesImpl }) {
+function grantRead(train, { boxes, state, kept, since, steady, subs, closed, inherited, owners, editsImpl, bodiesImpl }) {
   const known = kept?.[`${train}|${GO_EDIT}`];
   if (!['draft', 'ready'].includes(String(state)) && !(state === 'running' && known)) return undefined;
   if (!goComplete(boxes)) return { edit: null };
@@ -256,17 +256,17 @@ function grantRead(train, { boxes, state, kept, since, steady, subs, inherited, 
   const refused = refusedAuthor(e.edit.by, owners);
   if (refused) return { edit: e.edit, why: refused };
   if (e.digest) return { edit: e.edit, explicit: e.digest };
-  return { edit: e.edit, ...snapshotOf(train, /** @type {any} */ (e), { subs, inherited, steady, bodiesImpl }) };
+  return { edit: e.edit, ...snapshotOf(train, /** @type {any} */ (e), { subs, closed, inherited, steady, bodiesImpl }) };
 }
 
 /**
  * The plan the approving revision left, read as each tick reads the live plan: its body, each car's body as it stood
  * then, and the configuration only where every tick since before the go read it the same.
  * @param {number} train @param {{ edit: { at: string }, body: string, boxes: { name: string, ticked: boolean }[] | null }} e
- * @param {{ subs: number[] | null, inherited: Record<string, unknown> | null, steady: number, bodiesImpl: typeof bodiesAt }} o
+ * @param {{ subs: number[] | null, closed: number[] | null, inherited: Record<string, unknown> | null, steady: number, bodiesImpl: typeof bodiesAt }} o
  * @returns {Grant}
  */
-function snapshotOf(train, e, { subs, inherited, steady, bodiesImpl }) {
+function snapshotOf(train, e, { subs, closed, inherited, steady, bodiesImpl }) {
   if (!(Date.parse(e.edit.at) >= steady)) return { why: 'the configuration was not read the same from before the go until now' };
   const planned = planRoster(e.body);
   const cars = planned.map((c) => c.car).filter((n) => subs?.includes(n));
@@ -288,8 +288,9 @@ function snapshotOf(train, e, { subs, inherited, steady, bodiesImpl }) {
     ...cars.flatMap((n) => Object.entries(effectiveValues('car', { issue: n, body: bodies.get(n) ?? null, inherited })).map(([k, v]) => /** @type {[string, string]} */ ([`${EFFECTIVE}${n}:${snake(k)}`, v]))),
     ...Object.entries(effectiveValues('train', { issue: train, body: e.body, inherited })).map(([k, v]) => /** @type {[string, string]} */ ([`${PLAN}${snake(k)}`, v])),
     ...(lanes ? [/** @type {[string, string]} */ (['lanes', lanes])] : []),
+    ...(closed ? [/** @type {[string, string]} */ ([SUBS_CLOSED, closed.join(' ')])] : []),
   ];
-  const plan = coveredOf(new Map(values));
+  const plan = planNow(new Map(values));
   const unread = [...plan].filter(([k, v]) => v === 'unread' && !k.endsWith(':touches')).map(([k]) => k);
   return unread.length ? { why: `${unread[0]}${unread.length > 1 ? ` and ${unread.length - 1} more` : ''} could not be read at the go` } : { plan };
 }
@@ -333,8 +334,11 @@ const planOf = (train, body, inherited) => ({ planTouches: body == null ? null :
  */
 const issueFacts = (train, issue, inherited) =>
   issue
-    ? { roster: rosterOf(issue), planned: typeof issue.body === 'string' ? (issue.roster ?? []).map((c) => c.car) : null, subs: issue.cars, closed: Array.isArray(issue.subIssues) ? issue.subIssues.filter((s) => s.open === false).map((s) => s.number) : null, ...planOf(train, typeof issue.body === 'string' ? issue.body : null, inherited) }
+    ? { roster: rosterOf(issue), planned: typeof issue.body === 'string' ? (issue.roster ?? []).map((c) => c.car) : null, subs: issue.cars, closed: closedOf(issue), ...planOf(train, typeof issue.body === 'string' ? issue.body : null, inherited) }
     : { roster: null, subs: null, closed: null };
+
+/** @param {ReturnType<typeof readTrain> | null} issue @returns {number[] | null} */
+const closedOf = (issue) => (Array.isArray(issue?.subIssues) ? issue.subIssues.filter((s) => s.open === false).map((s) => s.number) : null);
 
 /** The journal's car PRs, which the tracker does not hold, as the last snapshot names them. @param {string} [dir] @returns {Map<number, number[]>} */
 function snapshotPrs(dir = stateDir()) {
@@ -470,8 +474,8 @@ const lanesOf = (boxes) => (boxes ?? []).filter((b) => b.ticked).map((b) => /^La
 /** @param {{ open: boolean, blocks: boolean }} tail */
 const blocksValue = (tail) => (!tail.blocks ? 'none' : tail.open ? 'next train' : 'closed');
 
-/** @param {Inputs} inputs @returns {Value[]} */
-export function valuesOf(inputs) {
+/** `seen`: the rows as the journal holds them before this tick's, keyed `train|input`. @param {Inputs} inputs @param {Record<string, string> | null} [seen] @returns {Value[]} */
+export function valuesOf(inputs, seen = null) {
   return inputs.flatMap((t) => {
     const of = (/** @type {string} */ input, /** @type {string} */ value) => ({ train: t.train, input, value });
     const { roster, subs, closed, manual, closeout, retrospective, release, stop } = t;
@@ -495,8 +499,19 @@ export function valuesOf(inputs) {
       ...(t.diffs ?? []).flatMap(diffValues).map(([input, value]) => of(input, value)),
       ...(t.reviews ? reviewValues(t.reviews.number, t.reviews.comments, t.reviews.closed).map(([input, value]) => of(input, value)) : []),
     ];
-    return [...base, ...grantValues(t.grant, base).map(([input, value]) => of(input, value)), ...authorityValues(t.authority).map(([input, value]) => of(input, value))];
+    return [...base, ...grantValues(t.grant, () => projectedOf(t.train, base, seen)).map(([input, value]) => of(input, value)), ...authorityValues(t.authority).map(([input, value]) => of(input, value))];
   });
+}
+
+/**
+ * #2196: a train's rows once this tick's are written: the journal's, its families this tick did not read kept, then what
+ * changes, an input gone `none`.
+ * @param {number} train @param {Value[]} base @param {Record<string, string> | null} seen
+ */
+function projectedOf(train, base, seen) {
+  const mine = Object.fromEntries(Object.entries(seen ?? {}).filter(([key]) => key.startsWith(`${train}|`)));
+  const rows = Object.entries(mine).map(([key, value]) => /** @type {[string, string]} */ ([key.slice(key.indexOf('|') + 1), value]));
+  return new Map([...rows, ...changedOf(base, mine).map((v) => /** @type {[string, string]} */ ([v.input, v.value]))]);
 }
 
 /** #1990: the State line's word, for a train read with its line. @param {Inputs[number]} t @returns {[string, string][]} */
@@ -507,17 +522,17 @@ const carsValue = (planned) => (planned === undefined ? [] : [[CARS, planned ? p
 
 /**
  * #1592: the go in force, and a grant's own rows on the tick that first reads its approving edit; a go that names a
- * digest (a `Plan digest:` box) approves the plan read now when that is its digest.
- * @param {Inputs[number]['grant']} g @param {Value[]} base @returns {[string, string][]}
+ * digest (a `Plan digest:` box) approves the plan the journal holds once this tick is written, when that is its digest.
+ * @param {Inputs[number]['grant']} g @param {() => Map<string, string>} projected @returns {[string, string][]}
  */
-function grantValues(g, base) {
+function grantValues(g, projected) {
   if (g === undefined) return [];
   if (g.unread || !g.edit) return [[GO_EDIT, g.unread ? 'unread' : 'none']];
   /** @type {[string, string]} */
   const head = [GO_EDIT, g.edit.id];
   if (g.known) return [head];
   const edit = { at: String(g.edit.at), by: g.edit.by ?? null };
-  const live = g.explicit ? coveredOf(new Map(base.map((v) => [v.input, v.value]))) : null;
+  const live = g.explicit ? planNow(projected()) : null;
   const plan = live ? (digestOf(live) === g.explicit ? live : null) : g.plan;
   const why = live && !plan ? `the go approves plan digest ${g.explicit}, and the plan read now is ${digestOf(live)}` : String(g.why);
   if (!plan) return [head, [`${GRANT}${g.edit.id}`, unestablishedValue({ ...edit, why })]];
@@ -532,7 +547,7 @@ const touchesRows = (t, car) => (Array.isArray(t.planned) && !t.planned.includes
 /** #1111: the ride's tracker facts, each only when it was read. @param {Pick<Inputs[number], 'subs' | 'closed' | 'closeout' | 'retrospective' | 'release' | 'stop'>} t @returns {[string, string][]} */
 const rideValues = ({ subs, closed, closeout, retrospective, release, stop }) => [
   ...(subs ? [['subs', subs.join(' ') || 'none']] : []),
-  ...(closed ? [['subs_closed', closed.join(' ') || 'none']] : []),
+  ...(closed ? [[SUBS_CLOSED, closed.join(' ') || 'none']] : []),
   ...(typeof closeout?.open === 'boolean' ? [['closeout_state', closeout.open ? 'open' : 'closed']] : []),
   ...(retrospective === undefined ? [] : [['retrospective', retrospective ? 'yes' : 'no']]),
   ...(release ? [['release', releaseValue(release)]] : []),
@@ -576,10 +591,10 @@ export async function ingestInputs({ saveRun, read = (kept) => readRoad({ kept, 
   const saidAt = now().toISOString();
   const inputs = await read(kept && typeof kept === 'object' && !Array.isArray(kept) ? kept : null);
   mustHavePlan(inputs, need);
-  const values = valuesOf(inputs);
-  const trains = [...new Set(values.map((v) => v.train))];
+  const trains = [...new Set(valuesOf(inputs).map((v) => v.train))];
   const rows = kept && typeof kept === 'object' && !Array.isArray(kept) ? null : trains.length ? await latest(trains) : [];
   const seen = rows ? Object.fromEntries(rows.map((r) => [keyOf({ train: Number(r.train_issue), input: String(r.input) }), String(r.value)])) : kept;
+  const values = valuesOf(inputs, seen);
   const written = changedOf(values, seen);
   if (written.length) await write(written.map((v) => trainInputRow({ ...v, saidAt })));
   const had = seen ?? {};

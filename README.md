@@ -48,7 +48,7 @@ missing.
    user scope first):
 
    ```text
-   /plugin marketplace add omicron-soft/rational-trains-adlc
+   /plugin marketplace add rational-delivery/rational-trains
    /plugin install rational-trains@rational-delivery
    ```
 

@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { isValid, loadSettings, REGISTRY } from '../../lib/settings.mjs';
-import { carMaxCodeLines, LARGE_CODE_LINES, LEGACY_CAP_FROM, LEGACY_CAP_UNTIL, prSize, sizeLine, sizeStatusText } from '../../quality/pr-size.mjs';
+import { carMaxCodeLines, carSplitCodeLines, LARGE_CODE_LINES, SPLIT_CODE_LINES, LEGACY_CAP_FROM, LEGACY_CAP_UNTIL, prSize, sizeLine, sizeStatusText } from '../../quality/pr-size.mjs';
 import { syncRows } from '../../quality/reviews.mjs';
 import { capOf, syncPr } from '../../quality/sync.mjs';
 import { recordLate } from '../../quality/record.mjs';
@@ -44,6 +44,29 @@ test('#801 RT_CAR_MAX_CODE_LINES: a product setting, 250 by default, a whole num
   assert.equal(carMaxCodeLines(() => null), 250);
   assert.equal(carMaxCodeLines((key) => productWith('RT_CAR_MAX_CODE_LINES=500').get(key)), 500);
   assert.throws(() => carMaxCodeLines((key) => productWith('RT_CAR_MAX_CODE_LINES=20').get(key)), /RT_CAR_MAX_CODE_LINES/);
+});
+
+const SPLIT = REGISTRY.find((e) => e.variable === 'RT_CAR_SPLIT_CODE_LINES');
+
+// protects: [2141-fa9f59] a split threshold that is no setting, a default other than 450, a cap-only product that loses its cap, or a value below the cap taken
+test('[2141-fa9f59] RT_CAR_SPLIT_CODE_LINES: 450 from the defaults file, at least the cap without an override, an override below the cap refused', () => {
+  assert.deepEqual([SPLIT.key, [...SPLIT.levels]], ['carSplitCodeLines', ['project', 'system']]);
+  assert.match(read('settings.defaults.conf'), /^RT_CAR_SPLIT_CODE_LINES=450$/m);
+  assert.match(read('rational-trains.env.example'), /RT_CAR_SPLIT_CODE_LINES/);
+  assert.match(read('docs/designs/rational-trains-settings.md'), /^\| `RT_CAR_SPLIT_CODE_LINES` \| env, project, system \| `450` \(system\) \|/m);
+  for (const bad of ['49', '0450', '4.5', 'abc']) assert.ok(!isValid(SPLIT, bad), bad);
+  assert.equal(SPLIT_CODE_LINES, 450);
+  assert.equal(carSplitCodeLines(productWith('# none')), 450, 'the system default, over the default cap');
+  assert.equal(carSplitCodeLines(productWith('RT_CAR_MAX_CODE_LINES=500')), 500, 'a cap-only 500 keeps working: the split reads as the cap');
+  assert.equal(carSplitCodeLines(productWith('RT_CAR_MAX_CODE_LINES=5000')), 5000, 'a cap-only 5000 too');
+  assert.equal(carSplitCodeLines(productWith('RT_CAR_SPLIT_CODE_LINES=600')), 600);
+  assert.equal(carSplitCodeLines(productWith('RT_CAR_MAX_CODE_LINES=500\nRT_CAR_SPLIT_CODE_LINES=500')), 500, 'equal to the cap is allowed');
+  assert.throws(() => carSplitCodeLines(productWith('RT_CAR_SPLIT_CODE_LINES=200')), /RT_CAR_SPLIT_CODE_LINES is 200, .* below RT_CAR_MAX_CODE_LINES \(250\)/);
+  assert.throws(() => carSplitCodeLines(productWith('RT_CAR_MAX_CODE_LINES=500\nRT_CAR_SPLIT_CODE_LINES=450')), /below RT_CAR_MAX_CODE_LINES \(500\)/);
+  const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'car-split-'));
+  made.push(empty);
+  const fromEnv = loadSettings({ env: { RT_CAR_SPLIT_CODE_LINES: '100' }, root: empty, repoRoot: empty, localDir: null });
+  assert.throws(() => carSplitCodeLines(fromEnv), /RT_CAR_SPLIT_CODE_LINES is 100, from RT_CAR_SPLIT_CODE_LINES in the environment/);
 });
 
 // protects: the car report marking a car against 250 when the product set another cap, or naming the wrong one

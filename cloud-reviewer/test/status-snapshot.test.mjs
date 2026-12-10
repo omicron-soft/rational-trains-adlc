@@ -30,6 +30,7 @@ import { heartbeatFile, lanesFile } from '../../train/beat-file.mjs';
 import { progressOf } from '../../train/status/progress.mjs';
 import { productRoot, systemRoot } from '../../lib/system-root.mjs';
 import { OLD_PRODUCT_LABEL } from '../../lib/product.mjs';
+import { restTrains } from '../../ci/test/fixtures/rest-trains.mjs';
 
 const AT = '2026-11-10T10:00:00.000Z';
 const LATER = '2026-11-10T11:00:00.000Z';
@@ -289,8 +290,8 @@ test('#833 schema 2: validated, every field traced, neutral names, and schema 1 
 const roadGh = (road) => (/** @type {string[]} */ args) => {
   const q = args.find((a) => a.startsWith('query=')) ?? '';
   if (/subIssues/.test(q) && /issue\(number/.test(q)) return JSON.stringify({ data: { repository: { issue: { subIssues: { nodes: [] } } } } });
-  const nodes = road.map(([n, state, v]) => ({ content: { number: n, title: `Autopilot train: #${n}`, body: `**Kind:** standard\n**Version:** ${v}.\n**State:** ${state}.\n`, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } } }));
-  return JSON.stringify({ data: { board: { items: { pageInfo: { hasNextPage: false }, nodes } }, open: { issueCount: 0, nodes: [] }, closed: { nodes: [] }, blockers: { issues: { nodes: [] } } } });
+  // #2216: readAll over REST.
+  return restTrains({ board: road.map(([n, state, v]) => ({ number: n, title: `Autopilot train: #${n}`, body: `**Kind:** standard\n**Version:** ${v}.\n**State:** ${state}.\n`, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } })) })(args) ?? '{}';
 };
 
 // protects: the tick acquiring an off-road arrival's tail, or a long title making an id BigQuery refuses

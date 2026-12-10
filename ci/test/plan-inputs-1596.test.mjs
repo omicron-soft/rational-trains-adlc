@@ -11,6 +11,7 @@ import { planRoster } from '../../quality/project-fields.mjs';
 import { ingestInputs, latestSql, onceEach, readRoad, STATE_FILE, valuesOf } from '../../train/ingest.mjs';
 import { inTouch, normalTouches, plannedTouches } from '../../train/release-queue.mjs';
 import { effectiveValues } from '../../train/settings.mjs';
+import { restTrains } from './fixtures/rest-trains.mjs';
 
 process.env.RT_GCP_PROJECT = 'none';
 
@@ -35,8 +36,8 @@ function road(body, { subs = [FIRST, SECOND] } = {}) {
   const gh = (/** @type {string[]} */ args) => {
     const q = args.find((a) => a.startsWith('query=')) ?? '';
     if (/issue\(number: \d+\) \{ subIssues/.test(q)) return JSON.stringify({ data: { repository: { issue: { subIssues: { nodes: subs.map((n) => ({ number: n, state: 'OPEN', body: cars[n] })) } } } } });
-    const nodes = [{ content: { number: TRAIN, title: `Autopilot train: #${TRAIN}`, body, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } } }];
-    return JSON.stringify({ data: { board: { items: { pageInfo: { hasNextPage: false }, nodes } }, open: { issueCount: 0, nodes: [] }, closed: { nodes: [] }, blockers: { issues: { nodes: [] } } } });
+    // #2216: readAll over REST.
+    return restTrains({ board: [{ number: TRAIN, title: `Autopilot train: #${TRAIN}`, body, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } }] })(args) ?? '{}';
   };
   const issue = { body, roster: planRoster(body).map(({ car, title, depends }) => ({ car, title, depends })), cars: subs, subIssues: subs.map((n) => ({ number: n, title: null, open: true })) };
   return { gh: onceEach(gh), issue };

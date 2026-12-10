@@ -9,6 +9,7 @@ import path from 'node:path';
 
 import { addToBoard, commentBody, FIELDS, hiddenNote, readAll, sawLine, SEARCH_SIZE, setState, signal, STATES, summaryOf, tick, TITLE_WORD, trainOf, withState } from '../../train/signal.mjs';
 import { productRoot } from '../../lib/system-root.mjs';
+import { restTrains } from '../../ci/test/fixtures/rest-trains.mjs';
 
 const root = productRoot();
 /** @param {string} file */
@@ -50,33 +51,26 @@ const T1043 = (title = 'Autopilot cart: 🛒 Polish Rails 0.5.18.1 (#1036–#104
 const NOT_A_VEHICLE = issue(408, 'Autopilot: an ⓘ on every card', 'What it shows, how it is worked out.', { board: 'off' });
 
 /**
- * A stand-in GitHub for readAll: searches answer by title as `in:title` does, their words kept in `asked`.
+ * A stand-in GitHub for readAll over REST (#2216): searches answer by title as `in:title` does, their words in `asked()`.
  * @param {any[]} issues
  * @param {{ issueCount?: number }} [o]
  */
 function world(issues, { issueCount } = {}) {
-  /** @type {string[][]} */
-  const asked = [];
+  /** @type {string[]} */
+  const urls = [];
   /** @param {any} i */
   const keyed = (i) => i.projectItems.nodes.some((/** @type {any} */ n) => n.fieldValues.nodes.some((/** @type {any} */ v) => v.field.name === 'Train state'));
-  /** @param {string} search @param {any} i */
-  const titled = (search, i) => {
-    const words = search.match(/in:title "([^"]+)"/)?.[1] ?? '';
-    return i.title.toLowerCase().includes(words.toLowerCase());
-  };
+  /** @param {any} i */
+  const titled = (i) => i.title.toLowerCase().includes(TITLE_WORD.toLowerCase());
+  const rest = restTrains({ board: issues.filter(keyed), items: issues.filter((i) => i.projectItems.nodes.length), open: issues.filter((i) => i.state === 'OPEN' && titled(i)), closed: issues.filter((i) => i.state === 'CLOSED' && titled(i)), issues, count: { open: issueCount }, asked: urls });
   /** @param {string[]} args */
   const gh = (args) => {
-    const arg = (/** @type {string} */ name) => String(args.find((a) => a.startsWith(`${name}=`)) ?? '').slice(name.length + 1);
-    const q = arg('query');
-    if (q.includes('has:train-state')) {
-      asked.push([arg('search'), arg('closedSearch')]);
-      const open = issues.filter((i) => i.state === 'OPEN' && titled(arg('search'), i));
-      const closed = issues.filter((i) => i.state === 'CLOSED' && titled(arg('closedSearch'), i));
-      return JSON.stringify({ data: { board: { items: { pageInfo: { hasNextPage: false }, nodes: issues.filter(keyed).map((content) => ({ content })) } }, open: { issueCount: issueCount ?? open.length, nodes: open }, closed: { nodes: closed }, blockers: { issues: { nodes: [] } } } });
-    }
-    if (q.includes('nodes { number state body')) return JSON.stringify({ data: { repository: { issue: { subIssues: { nodes: [] } } } } });
+    const answer = rest(args);
+    if (answer != null) return answer;
+    if (String(args.find((a) => a.startsWith('query=')) ?? '').includes('nodes { number state body')) return JSON.stringify({ data: { repository: { issue: { subIssues: { nodes: [] } } } } });
     throw new Error(`unexpected gh ${args.join(' ').slice(0, 120)}`);
   };
+  const asked = () => urls.filter((u) => u.startsWith('search/issues?')).map((u) => new URLSearchParams(u.split('?')[1]).get('q'));
   return { gh, asked };
 }
 
@@ -85,7 +79,7 @@ const readers = { comments: () => [], tails: () => [], issues: () => ({}), gate:
 test('#1071: a ready cart titled "Autopilot cart" is a candidate, and the lowest version is chosen', () => {
   const w = world([T940, T970, T1043(), NOT_A_VEHICLE]);
   const { trains } = readAll({ gh: w.gh });
-  assert.deepEqual(w.asked[0], [`repo:example-owner/example-repo is:issue is:open in:title "${TITLE_WORD}"`, `repo:example-owner/example-repo is:issue is:closed in:title "${TITLE_WORD}" sort:updated-desc`]);
+  assert.deepEqual(w.asked(), [`repo:example-owner/example-repo is:issue is:open in:title "${TITLE_WORD}"`, `repo:example-owner/example-repo is:issue is:closed in:title "${TITLE_WORD}" sort:updated-desc`]);
   assert.deepEqual(trains.map((t) => [t.number, t.state, t.foundBy]).sort((a, b) => Number(a[0]) - Number(b[0])), [[940, 'arrived', 'board'], [970, 'ready', 'board'], [1043, 'ready', 'title']]);
 
   const green = signal({ trains, ...readers });
@@ -156,12 +150,13 @@ test('#1071: two ready vehicles in version order, and every tick says what it sa
 test('#1071: a tick names what it saw, the vehicle the key missed, and a search cut short', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'signal-1071-'));
   try {
-    const r = tick({ gh: world([T940, T970, T1043()], { issueCount: SEARCH_SIZE + 7 }).gh, gate: () => ({ go: true, text: 'GO' }), dir, now: new Date('2026-10-16T00:00:00Z') });
-    assert.equal(r.outcome, 'green');
+    const r = tick({ gh: world([T940, T970, T1043()]).gh, gate: () => ({ go: true, text: 'GO' }), dir, now: new Date('2026-10-16T00:00:00Z') });
+    assert.equal(r.outcome, 'green', r.line);
     assert.equal(r.train, 1043);
     assert.match(r.saw, /^ready, lowest version first: #1043 \(Polish Rails 0\.5\.18\.1\) \[by its title alone\], #970/);
     assert.ok(r.warnings.some((w) => w.startsWith('!! #1043 (Polish Rails 0.5.18.1) is ready, and the board')), r.warnings.join('\n'));
-    assert.ok(r.warnings.includes(`!! the search for open issues titled "Autopilot …" counts ${SEARCH_SIZE + 7} and returned 2: a vehicle the board's key misses may be past them`), r.warnings.join('\n'));
+    // #2216: the pages read every result, so a search cut short is unreadable, never a train past it.
+    assert.throws(() => tick({ gh: world([T940, T970, T1043()], { issueCount: SEARCH_SIZE + 7 }).gh, gate: () => ({ go: true, text: 'GO' }), dir, now: new Date('2026-10-16T00:00:00Z') }), new RegExp(`read only in part \\(2 of ${SEARCH_SIZE + 7}\\)`));
     const quiet = tick({ gh: world([T940, T970, T1043('Autopilot cart: Polish Rails', 'set')]).gh, gate: () => ({ go: true, text: 'GO' }), dir, now: new Date('2026-10-16T00:00:00Z') });
     assert.deepEqual(quiet.warnings.filter((w) => w.startsWith('!!')), []);
   } finally {

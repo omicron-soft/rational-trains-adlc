@@ -26,7 +26,7 @@ import { config } from '../lib/config.mjs';
 import { ownIssueRefs, thisRepo } from '../lib/issue-refs.mjs';
 import { boardId, ofThisRepo, onBoard } from './board-id.mjs';
 import { addToBoard, ensureSignalField, FIELDS, LIGHTS, readFields, setOption } from './signal-board.mjs';
-import { boardFailed, journalLines, journalState, journalTrains, moveLine, staleNote } from './signal-journal.mjs';
+import { boardFailed, journalLines, journalState, journalTrains, moveLine, restBlockers, restIssue, restPages, staleNote, titleSearches } from './signal-journal.mjs';
 import { stateDir } from '../lib/files.mjs';
 import { afterMove } from './status/snapshot-now.mjs';
 import { utcMinute } from '../lib/time.mjs';
@@ -564,7 +564,6 @@ const VALUES = 'fieldValues(first: 50) { nodes { ... on ProjectV2ItemFieldSingle
 // The node `id` puts an issue on the board; its repository and project ids are what the board readers check.
 // With no board no query names the board's types: GitHub refuses the whole query to a token without read:project.
 const issueFields = (on) => `number title state body repository { nameWithOwner } ${on ? `projectItems(first: 10) { nodes { id project { id number } ${VALUES} } } ` : ''}subIssues(first: 100) { nodes { number state } } id`;
-const ISSUE = issueFields(true);
 
 /** The fallback that finds a vehicle the key misses, never the key. */
 export const TITLE_WORD = 'Autopilot';
@@ -573,53 +572,55 @@ export const SEARCH_SIZE = 50;
 /** The key is the board's "Train state", or with no board the journal's trains; an `Autopilot …` title is the fallback, said loudly; a closed train never disappears. */
 export function readAll({ gh = ghText, board = boardId({ gh }), read = querySync } = {}) {
   if (board == null) {
-    const r = journalTrains({ gh, read, fields: issueFields(false), title: TITLE_WORD, size: SEARCH_SIZE, named: (n) => Boolean(headOf(n.body).stateWord) });
-    const trains = [...r.found.values()].map((issue) => ({ ...trainOf(issue, { board: null, index: r.rows, read }), foundBy: r.byTitle.has(issue.number) ? 'title' : 'journal' })).filter((t) => t.state);
+    const r = journalTrains({ gh, read, title: TITLE_WORD, size: SEARCH_SIZE, named: (n) => Boolean(headOf(n.body).stateWord) });
+    const trains = [...r.found.values()].map((issue) => ({ ...trainOf(issue, { board: null, index: r.rows, read }), foundBy: r.byTitle.has(issue.number) ? 'title' : 'journal' })).filter((t) => t.state).map((t) => withCars(t, gh));
     return { trains, blockers: r.blockers, cut: r.cut, whole: r.whole, warnings: [staleNote(r)].filter(Boolean).map((w) => `!! ${w}`) };
   }
-  const q = `query($search: String!, $closedSearch: String!, $after: String) {
-    board: node(id: "${board}") { ... on ProjectV2 { items(first: 100, after: $after, query: "has:train-state") { pageInfo { hasNextPage endCursor } nodes { content { ... on Issue { ${ISSUE} } } } } } }
-    open: search(type: ISSUE, first: ${SEARCH_SIZE}, query: $search) { issueCount nodes { ... on Issue { ${ISSUE} } } }
-    closed: search(type: ISSUE, first: ${SEARCH_SIZE}, query: $closedSearch) { nodes { ... on Issue { ${ISSUE} } } }
-    blockers: repository(owner: "${config().repoOwner}", name: "${config().repoName}") { issues(first: 50, states: OPEN, labels: ["blocks-trains"]) { nodes { number } } }
-  }`;
-  const search = `repo:${config().repo} is:issue is:open in:title "${TITLE_WORD}"`;
-  const closedSearch = `repo:${config().repo} is:issue is:closed in:title "${TITLE_WORD}" sort:updated-desc`;
+  // #2216: REST, page by page: GitHub refused the one GraphQL query of every train and its body (Resource limits).
+  const base = `${JSON.parse(gh(['api', `users/${config().repoOwner}`])).type === 'Organization' ? 'orgs' : 'users'}/${config().repoOwner}/projectsV2/${config().boardNumber}`;
+  const defined = restPages(gh, `${base}/fields?per_page=100`).flat();
+  // A field is its node id first, its name second, so a renamed field is still read.
+  const fields = Object.entries(FIELDS).map(([key, id]) => ({ key, f: defined.find((x) => id && x?.node_id === id) ?? defined.find((x) => x?.name === key) })).filter((x) => x.f);
+  const stateField = fields.find((x) => x.key === 'Train state')?.f;
+  const items = (q) =>
+    restPages(gh, `${base}/items?q=${q}&fields=${fields.map((x) => x.f.id).join(',')}&per_page=100`)
+      .flat()
+      .filter((i) => i?.content?.number && (i.content_type ?? 'Issue') === 'Issue')
+      .map((i) => restIssue(i.content, itemNode(i, fields, board)));
   const found = new Map();
   const byTitle = new Set();
-  let after = null;
-  let blockers = [];
-  let cut = null;
-  // False when a train may be past what was read: a full closed page or a board left unpaged.
-  let whole = true;
-  for (let page = 0; page < 10; page++) {
-    const d = JSON.parse(gh(['api', 'graphql', '-f', `query=${q}`, '-f', `search=${search}`, '-f', `closedSearch=${closedSearch}`, ...(after ? ['-f', `after=${after}`] : [])]))?.data;
-    if (!d?.board?.items) throw new Error('the board could not be read');
-    for (const n of d.board.items.nodes ?? []) {
+  if (stateField) {
+    for (const n of items(`has:${String(stateField.name).toLowerCase().replace(/\s+/g, '-')}`)) {
       // Another repository's issue on the board never replaces this repository's train of its number.
-      if (!n?.content?.number || !ofThisRepo(n.content)) continue;
-      found.set(n.content.number, n.content);
-      byTitle.delete(n.content.number);
+      if (ofThisRepo(n)) found.set(n.number, n);
     }
-    if (page === 0) {
-      // One that names no state is read as unreadable, never dropped.
-      for (const n of [...(d.open?.nodes ?? []), ...(d.closed?.nodes ?? [])]) {
-        if (!n?.number || found.has(n.number) || !headOf(n.body).stateWord) continue;
-        found.set(n.number, n);
-        byTitle.add(n.number);
-      }
-      const count = Number(d.open?.issueCount);
-      const returned = (d.open?.nodes ?? []).length;
-      if (Number.isFinite(count) && count > returned) cut = { count, returned };
-      if ((d.closed?.nodes ?? []).length >= SEARCH_SIZE) whole = false;
-      blockers = (d.blockers?.issues?.nodes ?? []).map((n) => ({ number: n.number }));
-    }
-    if (!d.board.items.pageInfo?.hasNextPage) break;
-    if (page === 9) whole = false;
-    after = d.board.items.pageInfo.endCursor;
   }
+  const { open, closed, full } = titleSearches(gh, TITLE_WORD, SEARCH_SIZE);
+  // One that names no state is read as unreadable, never dropped.
+  for (const n of [...open, ...closed]) {
+    if (found.has(n.number) || !headOf(n.body).stateWord) continue;
+    found.set(n.number, n);
+    byTitle.add(n.number);
+  }
+  // A vehicle its title alone found keeps its board item and fields, Train state unset or not.
+  if (byTitle.size) for (const n of items(encodeURIComponent(TITLE_WORD))) if (byTitle.has(n.number) && ofThisRepo(n)) found.get(n.number).projectItems = n.projectItems;
+  const blockers = restBlockers(gh);
   const trains = [...found.values()].map((issue) => ({ ...trainOf(issue, { board }), foundBy: byTitle.has(issue.number) ? 'title' : 'board' })).filter((t) => t.state);
-  return { trains, blockers, cut, whole };
+  // A full closed page: a train may be past it.
+  return { trains: trains.map((t) => withCars(t, gh)), blockers, cut: null, whole: !full };
+}
+
+/** #2216: a REST item's values as `boardOf` reads them, each under its field's node id and name; the item's last change stands for the Status's. */
+function itemNode(i, fields, board) {
+  const value = (v) => (v == null ? null : typeof v !== 'object' ? String(v) : (v.name?.raw ?? v.raw ?? (typeof v.name === 'string' ? v.name : null)));
+  const nodes = fields.map(({ f }) => ({ name: value((i.fields ?? []).find((x) => String(x?.id) === String(f.id))?.value), updatedAt: i.updated_at ?? null, field: { id: f.node_id, name: f.name } }));
+  return { id: i.node_id, project: { id: board }, fieldValues: { nodes: nodes.filter((v) => v.name != null) } };
+}
+
+/** #2216: the sub-issues of a vehicle not closed, the ones the signal counts; a closed one's are never read. */
+function withCars(t, gh) {
+  if (t.state === 'closed') return t;
+  return { ...t, cars: restPages(gh, `repos/${config().repo}/issues/${t.number}/sub_issues?per_page=100`).flat().map((s) => ({ number: Number(s.number), open: String(s.state).toUpperCase() === 'OPEN' })) };
 }
 
 function readComments(train, { gh = ghText } = {}) {

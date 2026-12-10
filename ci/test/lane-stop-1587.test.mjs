@@ -157,7 +157,7 @@ function signalled(/** @type {string} */ dir, /** @type {string} */ name, /** @t
   return { run, closed, said, step: () => pidIn(file) };
 }
 
-// protects: [1836-788a60] a lane-run or a whole --lane stopped by a signal leaves its step running, or KILLs it with no TERM first
+// protects: [1836-788a60] [2286-89d842] a lane-run or a whole --lane stopped by a signal leaves its step running, or KILLs it with no TERM first
 test('[1836-788a60] lane-run stopped by TERM, INT or HUP ends its step TERM first, KILL after the grace, before it exits by that signal; --lane too', async () => {
   const dir = tmp();
   const records = () => fs.readdirSync(dir, { recursive: true }).map(String).filter((p) => p.includes('lane-groups') && p.endsWith('.json'));
@@ -168,7 +168,8 @@ test('[1836-788a60] lane-run stopped by TERM, INT or HUP ends its step TERM firs
       left.push(Number(s.run.pid));
       const step = await s.step();
       left.push(step);
-      await pollUntil(() => (records().length === (lane ? 2 : 1) ? true : null), { timeoutMs: 8000, everyMs: 20 });
+      const registered = await pollUntil(() => (records().length === (lane ? 2 : 1) ? true : null), { timeoutMs: 8000, everyMs: 20 });
+      assert.equal(registered.timedOut, false, `${signal}: every lane-run registered its group`);
       s.run.kill(signal);
       assert.equal(await s.closed, signal, `lane-run exits by ${signal}`);
       assert.equal(fs.readFileSync(s.said, 'utf8').trim(), 'term', `${signal}${lane ? ' to a --lane' : ''}: the step was TERMed before any KILL`);
@@ -203,6 +204,30 @@ test('[1836-788a60] a second TERM in the grace KILLs the groups the first one sa
     assert.ok(await gone(grandchild), `the detached grandchild ${grandchild} outlived a second signal`);
   } finally {
     killAll([Number(run.pid), grandchild, -nested].filter(Boolean));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// protects: [2286-89d842] a signal that reaches lane-run once its group is registered, before its hooks, leaving the step running
+test('[2286-89d842] lane-run signalled the moment its group is registered still ends that group before it exits by the signal', async () => {
+  const dir = tmp();
+  const left = [];
+  try {
+    for (const signal of /** @type {const} */ (['SIGTERM', 'SIGINT', 'SIGHUP', 'SIGTERM', 'SIGINT', 'SIGHUP'])) {
+      const home = fs.mkdtempSync(path.join(dir, 'run-'));
+      const run = spawn(process.execPath, [path.join(ROOT, 'train/lane-run.mjs'), '--car', '4243', '--', 'sleep', '60'], { stdio: 'ignore', env: { ...process.env, HOME: home, RT_STEP_CEILING_MIN: '45' } });
+      left.push(Number(run.pid));
+      const closed = new Promise((resolve) => run.once('close', (_code, s) => resolve(s)));
+      const record = await pollUntil(() => fs.readdirSync(home, { recursive: true }).map(String).find((p) => p.includes('lane-groups') && p.endsWith('.json')) ?? null, { timeoutMs: 8000, everyMs: 0 });
+      assert.equal(record.timedOut, false, 'lane-run registered its group');
+      const step = Number(path.basename(String(record.value), '.json'));
+      left.push(step);
+      run.kill(signal);
+      assert.equal(await closed, signal, `lane-run exits by ${signal}`);
+      assert.ok(await gone(step), `${signal} at the registration: the step ${step} outlived lane-run`);
+    }
+  } finally {
+    killAll(left);
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

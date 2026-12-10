@@ -15,7 +15,7 @@ import { BLANK_LEAKS, blankValues, valuePattern } from '../lib/boundary.mjs';
 import { loadConfig } from '../lib/config.mjs';
 import { FACT_KEYS } from '../lib/product.mjs';
 import { loadSettings, parseEnvLines, PRODUCT_FILE, REGISTRY, REPO_ROOT as ROOT } from '../lib/settings.mjs';
-import { FACTORY_REPO, PUBLIC_SOURCE, SYSTEM_FOLDER, systemPrefix, systemRoot } from '../lib/system-root.mjs';
+import { FACTORY_REPO, OLD_PUBLIC_SOURCES, PUBLIC_SOURCE, SYSTEM_FOLDER, systemPrefix, systemRoot } from '../lib/system-root.mjs';
 
 const USAGE = `node ${systemPrefix()}ci/system-smoke.mjs [--root DIR] [--out <file>]`;
 const HELD = `${SYSTEM_FOLDER}/`;
@@ -111,8 +111,8 @@ export function smoke({ root = ROOT, checks = CHECKS, env = process.env, timeout
  * @returns {Result}
  */
 export function judge(check, out, { scratch, values, unset }) {
-  // The public source first: the factory's name is its prefix.
-  const text = [PUBLIC_SOURCE, FACTORY_REPO].reduce((t, name) => t.split(name).join('<system>'), `${out.stdout}\n${out.stderr}`.split(scratch).join('<scratch>'));
+  // The public source's old names first: the factory's name is their prefix.
+  const text = [...OLD_PUBLIC_SOURCES, PUBLIC_SOURCE, FACTORY_REPO].reduce((t, name) => t.split(name).join('<system>'), `${out.stdout}\n${out.stderr}`.split(scratch).join('<scratch>'));
   const leaks = BLANK_LEAKS.filter((l) => l.check === check.name);
   const seen = values.filter((v) => valuePattern(v).test(text));
   const unknown = seen.filter((v) => !leaks.some((l) => l.values.includes(v)));

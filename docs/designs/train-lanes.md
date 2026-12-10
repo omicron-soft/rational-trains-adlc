@@ -935,8 +935,22 @@ other way, with the same exits. The prompt carries, in this order:
   on that tree, pushes, **waits until GitHub shows the PR at the pushed
   commit** (#652, up to 2 minutes), checks the branch has not moved since its
   tests (again after that wait, #727), merges at exactly that commit, and runs
-  `preview-verify`, which sets the car Done. Then the conductor removes the
-  worktree. **It sends no announcement for a car** (#779): the queue prints
+  `preview-verify`, which sets the car Done. **Then the conductor reads the
+  run's result, and removes the worktree only after a recorded status 0**
+  (#2198): the queue runs under the launcher,
+  `node rational-trains/train/wait-for.mjs --launch <record> -- node rational-trains/train/release-queue.mjs …`,
+  which owns the run, passes its output through, and on its close writes the
+  record (its run id, pid, exit status and the tail of stdout and stderr) and
+  exits with that status. In the background the conductor waits with
+  `node rational-trains/train/wait-for.mjs --pid <p> --result <record> --run-id <id> --timeout 10m`
+  (the launcher's first line names all three), whose exit is the recorded
+  status and whose line quotes the run's last lines: 0 is a merged car (its
+  `no announcement to send` line; a car prints no `Released` line), 1 a
+  refusal (`release stopped at …`), 3 a hold, 75 the lock not free. **4 is an
+  unknown result**: the pid ended with no record of this run, or with one
+  incomplete or another run's, and the worktree stays. A bare `--pid` wait
+  says only that the process ended: on train #1595 it read a refused run of
+  #1594 as merged, and the worktree went. **It sends no announcement for a car** (#779): the queue prints
   none for a train branch, the train's status comment carries the merge, and
   each message sent for a car woke every idle session cold. Only the train's
   release into `main` is announced, to every live peer
@@ -1424,7 +1438,11 @@ ended. `pkill -f <name>` from such a shell kills that shell the same way. So:
   waited for and for how long, never a command, and exits **0** on the event,
   **2** on a check that ended failing, **3** when there is nothing to wait on
   (a pid not running, a PR it cannot read), **124** at its timeout or the
-  ceiling, **64** on its usage. Its deadline is a timer of its own process,
+  ceiling, **64** on its usage. A run started by its launcher
+  (`--launch <record> -- <command>`) is waited on with
+  `--pid <p> --result <record> --run-id <id>`, which exits with the run's
+  recorded status, quoting its last lines, or **4** when no whole record of
+  that run is there a few polls after the pid ended (#2198, §6). Its deadline is a timer of its own process,
   never a heartbeat.
 - **A lane's step has a ceiling, stopped by code** (#1588). A command a lane
   starts in the background (the suite, a review) runs as
@@ -1948,8 +1966,9 @@ GO or window WAIT in `gate_runs`, and it takes the variable from the
 environment or, for a conductor whose shell has none, from `dispatch.env`,
 through the settings loader (#1441)
 ([The gate's pushes](train-dispatcher.md#the-gates-pushes-a-pause-and-a-resume-1196)).
-The conductor no longer sends the pause by hand: the gate's stderr says
-`== gate push: sent: …`. Each of those is said once, never as a stream. A
+The conductor no longer sends the pause by hand. Since #1459 the pause and
+the resume are journal rows alone: a window wait, like any gate wait the train
+clears by itself, reaches the phone once, from the snapshot, only past 2 hours. Each of those is said once, never as a stream. A
 caller's `WATCHDOG_NOTIFY_CMD` runs in the environment that named it (#1013): a
 test's stand-in `HOME` is the one its `notify.sh` reads, never this machine's
 `notify.env`; and the test lanes drop the variable from their own environment,
@@ -2075,7 +2094,7 @@ the conductor's own transcript:
 | the test budget | `rational-trains/train/lane-budget.mjs`, `<app>/vite.config.mjs` (`testWorkers`) | cores ÷ the train's lanes, floor 2, never above `'50%'`; the brief's line; `RT_TEST_WORKERS` (or its old name, until #496) narrows the config's pin and never widens it (#964) |
 | the heartbeat | `rational-trains/train/heartbeat.mjs` | board statuses, lanes, the status comment, the heartbeat file; a reading of the host's clocks in it, and a sleep since the last beat on its line and in `~/.rational-trains/host-sleeps.jsonl` (#893); the load, the lanes' budget and the time above the core count, reported and never acted on (#964); the run order (`--order`), each car's first beat in progress, and its own summary passed to the status refresh (#984); the train's sub-issues read on one page of 100, GitHub's limit under one parent, and its files written whole, by a rename (#876) |
 | the lane watch | `rational-trains/train/lane-watch.mjs` (`watch`, `watchLanes`, `pushUnanswered`), `rational-trains/lib/self-matching.mjs` (`selfMatchingWait`), `rational-trains/quality/train-status.mjs` (`laneWatchBlock`) | every process under the conductor's session per lane and car; a self-matching wait, a wait on nothing, a silent lane, in the heartbeat file and the status comment, an unanswered wait pushed once; never a command (#1585); an outside wait past its timeout, read from `waits.json` and pushed at its first beat, once per episode (#2106) |
-| the one wait | `rational-trains/train/wait-for.mjs` (`waitFor`, `parseWait`, `checkState`), `RT_WAIT_CEILING_MIN` | a pid, a file, a line in a log or a PR's check, to its event, its `--timeout` or the ceiling, one line and a distinct exit each (#1587); with `--train`, the ledger of open waits, `waits.json` (`ledgerFile`, #2106) |
+| the one wait | `rational-trains/train/wait-for.mjs` (`waitFor`, `parseWait`, `checkState`), `RT_WAIT_CEILING_MIN` | a pid, a file, a line in a log or a PR's check, to its event, its `--timeout` or the ceiling, one line and a distinct exit each (#1587); `--launch`'s record of a run and its recorded status (`launch`, #2198); with `--train`, the ledger of open waits, `waits.json` (`ledgerFile`, #2106) |
 | a lane's step and its stop | `rational-trains/train/lane-run.mjs` (`parseRun`, `main`), `rational-trains/train/lane-stop.mjs` (`laneStop`, `laneGroups`, `stopNotice`), `RT_STEP_CEILING_MIN` | a lane's command in a group registered for its car under the step ceiling; the conductor's one stop, a registered group only, one journal row and one push (#1588) |
 | the process groups | `rational-trains/lib/supervise.mjs` (`superviseGroup`, `tiedTo`, `stopOwned`, `refusalOf`, `pollUntil`), under `lib/timeout.mjs` and `runClaude` | a command in a group of its own, its deadline kept by the process that started it (TERM to the group, KILL after the grace), a group registered for its owner at its start and stopped from outside only by that owner, never when it holds the caller or a parent of it, never by its working directory (#1587; `train/lane-stop.mjs` is #1588's) |
 | the self-wait guards | `hooks/self-wait-guard.mjs` (`guard`, in `.claude/settings.json`), `rational-trains/train/brief-check.mjs` (`findSelfWaits`), `rational-trains/train/self-wait-watch.mjs` (`alertSelfWaits`, `watchSelfWaits`, `keepWatch`), run as `dispatch.mjs --watch <T>` | a self-matching wait refused before it runs, refused in a brief, said and pushed once within a minute while it runs; never a command (#1586) |
@@ -2118,7 +2137,9 @@ event and its timeout, a missing target, the usage, the ceiling),
 episodes, concurrent writers, the watch's outside wait and its first-beat
 push, #2106), `wait-ledger-answers-2106.test.mjs` (`--answered`, a late
 timeout after a close, the PR's repository from `origin`, a symlinked path,
-#2106) and
+#2106), `wait-for-2198.test.mjs` (a launched run's recorded status and its
+quoted lines, a hold, the lock, a signal, an ended pid, and every missing,
+incomplete or mismatched record an unknown result, #2198) and
 `supervise-1587.test.mjs` (a deadline with no heartbeat, the registration, a
 group refused unregistered, to another owner, at a reused pid or shared with
 its caller, and stopped with its children, #1587);

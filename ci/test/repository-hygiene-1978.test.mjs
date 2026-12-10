@@ -8,7 +8,9 @@ import { systemRoot } from '../../lib/system-root.mjs';
 
 const ROOT = systemRoot();
 
-test('[1978-5875d4] every remote workflow action uses a full commit SHA with its tag in a comment', () => {
+test('[1978-5875d4] every remote workflow action uses a full commit SHA with its tag in a comment', {
+  skip: !fs.existsSync(path.join(ROOT, '.github/workflows')) && 'skip: no .github/workflows, which the published tree leaves out (#2200)',
+}, () => {
   const workflows = path.join(ROOT, '.github/workflows');
   const files = fs.readdirSync(workflows, { recursive: true }).filter((f) => /\.ya?ml$/.test(f));
   const problems = [];

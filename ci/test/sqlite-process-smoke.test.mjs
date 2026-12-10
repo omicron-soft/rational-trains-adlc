@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { config } from '../../lib/config.mjs';
+import { PRODUCT_FILE, REPO_ROOT } from '../../lib/settings.mjs';
 import { folderTransport, inbox } from '../../lib/inbox.mjs';
 import { envelope } from '../../lib/result-file.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
@@ -75,10 +76,23 @@ import { ingestLine } from './train/ingest.mjs';
 console.log(JSON.stringify(await ingestLine({ inputs: async () => null })));
 `;
 
-before(() => linkedCheckout(PRIMARY, LINKED, 'feat/234-smoke'));
+// #2286: one deployment, one product file; the journal's views carry its settings, so each side would make them again.
+before(() => {
+  fs.mkdirSync(PRIMARY, { recursive: true });
+  if (fs.existsSync(path.join(REPO_ROOT, PRODUCT_FILE))) fs.copyFileSync(path.join(REPO_ROOT, PRODUCT_FILE), path.join(PRIMARY, PRODUCT_FILE));
+  linkedCheckout(PRIMARY, LINKED, 'feat/234-smoke');
+});
 
-// protects: two checkouts of one installation writing two journals, or a row lost or doubled by writers at once
+const VIEWS = `
+import crypto from 'node:crypto';
+import { journalStatements } from './quality/sqlite-views.mjs';
+const { texts } = journalStatements();
+console.log(JSON.stringify(crypto.createHash('sha256').update(JSON.stringify(texts.map(([t, s]) => [t.name, s.map((v) => v.sql)]))).digest('hex')));
+`;
+
+// protects: [2286-0b3b33] two checkouts of one installation writing two journals, or a row lost or doubled by writers at once
 test('six writers at once, from this checkout and from a linked worktree of another repository: one journal.db, each row exactly once, no write failed', async () => {
+  assert.equal(await script(WORKTREE, VIEWS), await script(CHECKOUT, VIEWS), "both sides make the journal's views alike, or every first write makes them again");
   /** @type {{ file: string, failed: { table: string, row: Record<string, any>, error: string }[] }[]} */
   const written = await Promise.all(
     ROWS.map((rounds, w) => {

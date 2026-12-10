@@ -28,8 +28,8 @@ const API = /** @type {const} */ ([
   [/^repos\/(.+?)\/commits\/refs\/tags\/(.+)$/, (/** @type {string[]} */ m) => git(m[1], 'rev-parse', `${m[2]}^{commit}`)],
   [/^repos\/.+?\/milestones\?/, () => '0\n'],
 ]);
-/** #1046: the signal reads an empty board, so the health check's dry run reads it. */
-const BOARD = JSON.stringify({ data: { board: { items: { pageInfo: { hasNextPage: false }, nodes: [] } }, open: { issueCount: 0, nodes: [] }, closed: { nodes: [] }, blockers: { issues: { nodes: [] } } } });
+/** #1046: the signal reads an empty board, so the health check's dry run reads it; over REST (#2216). @param {string} url */
+const board = (url) => (url.startsWith('search/issues?') ? JSON.stringify(a.includes('--slurp') ? [{ total_count: 0, incomplete_results: false, items: [] }] : { total_count: 0, incomplete_results: false, items: [] }) : /^users\/[^/]+$/.test(url) ? JSON.stringify({ type: 'User' }) : /projectsV2\/\d+\/(fields|items)\?|labels=blocks-trains|\/sub_issues\?/.test(url) ? '[[]]' : null);
 
 function release() {
   const all = path.join(hub, `${opt('--repo')}.releases`);
@@ -69,7 +69,8 @@ function gh() {
     const m = pattern.exec(route);
     if (m) done(answer(m));
   }
-  if (a[0] === 'api' && a[1] === 'graphql' && a.some((x) => x.startsWith('closedSearch='))) done(BOARD);
+  const empty = a[0] === 'api' ? board(a.find((x, i) => i > 0 && !x.startsWith('-')) ?? '') : null;
+  if (empty != null) done(empty);
   if (a[0] === 'release') release();
   if (a[0] === 'label' && a[1] === 'list') done('[]\n');
   const pulls = path.join(hub, 'pulls.json');

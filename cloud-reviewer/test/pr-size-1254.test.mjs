@@ -144,14 +144,20 @@ test('#1254 the car report shows the size line, with the files each reviewer rea
   assert.throws(() => readPrSize(9, { repo: 'o/r', gh: () => ({ message: 'Not Found' }) }), /not a list/);
 });
 
-test('#1728 #801 the grooming rule: every car says its size, is whole, and one over the cap is split only into wholes', () => {
+// protects: [2141-fa9f59] a skill that splits a car over the cap and within the split threshold, or names the threshold as a bare number
+test('#1728 #801 [2141-fa9f59] the grooming rule: every car says its size, is whole, large over the cap, split only above RT_CAR_SPLIT_CODE_LINES and only into wholes', () => {
+  for (const file of [`${systemPrefix()}skills/train-groom/SKILL.md`, '.claude/skills/train-groom/SKILL.md', `${systemPrefix()}skills/train-grill/SKILL.md`, '.claude/skills/train-grill/SKILL.md']) {
+    const skill = read(file);
+    assert.ok(/`RT_CAR_MAX_CODE_LINES`[^.]{0,20}250 by default[\s\S]{0,160}?(?:says|makes it) `large`/.test(skill), file);
+    assert.ok(/split threshold,\s+`RT_CAR_SPLIT_CODE_LINES` \(450 by default/.test(skill), file);
+    assert.ok(!/code lines without comments is\s+split|\b450 code lines/.test(skill), file);
+  }
   for (const file of [`${systemPrefix()}skills/train-groom/SKILL.md`, '.claude/skills/train-groom/SKILL.md']) {
     const skill = read(file);
-    assert.match(skill, /\*\*Size:\*\* large\n\n {2}The reason: /, file);
+    assert.match(skill, /\*\*Size:\*\* large\n\n {2}The reason: kept whole on purpose, one connected and finished change\./, file);
     assert.match(skill, /\*\*Size:\*\* about 120 code lines/, file);
-    assert.match(skill, /more than the product's cap,\s+`RT_CAR_MAX_CODE_LINES` \(250 by default\), code lines without comments is\s+split/, file);
     assert.match(skill, /\*\*A car is whole, connected and\s+finished\*\*/, file);
-    assert.match(skill, /\*\*A split that would leave two halves that cannot stand\s+alone is wrong\*\*/, file);
+    assert.match(skill, /\*\*A split that would leave two halves that cannot stand\s+alone is\s+wrong\*\*/, file);
     assert.match(skill, /\*\*Every car carries the estimate\*\*/, file);
     assert.doesNotMatch(skill, /~?400 code lines/, file);
     assert.match(skill, /\*\*A split\s+or a move estimates its moved lines once\*\*[\s\S]*?with the reason `a move`/, file);

@@ -5,7 +5,7 @@ import { GENERATED_FILES } from './human.mjs';
 import { addedComments, lineKinds, movedBlocks, NO_KINDS, PATH_CLASSES, releaseNames, releasePattern } from './railgun.mjs';
 import { ghJson } from './gh.mjs';
 import { config } from '../lib/config.mjs';
-import { loadSettings } from '../lib/settings.mjs';
+import { ConfigError, loadSettings } from '../lib/settings.mjs';
 import { anchorCounts } from '../lib/line-kinds.mjs';
 import { repoCodes } from '../lib/product.mjs';
 import { loadReleaseFiles } from '../train/release-files.mjs';
@@ -19,6 +19,23 @@ export const LEGACY_CAP_UNTIL = '2026-11-10';
 
 /** A value the loader refuses throws, never a default. @param {(key: string) => string | null | undefined} [get] @returns {number} */
 export const carMaxCodeLines = (get = (key) => loadSettings().get(key)) => Number(get('carMaxCodeLines') ?? LARGE_CODE_LINES);
+
+// RT_CAR_SPLIT_CODE_LINES's default (#2141).
+export const SPLIT_CODE_LINES = 450;
+
+/**
+ * The line above which a car is split by default: a deployment's own value, never below the cap; else the system's, raised to the cap (#2141).
+ * @param {{ get: (key: string) => string | null, resolve: (key: string) => { value: string, level: string, text: string } | null }} [settings]
+ * @returns {number}
+ */
+export function carSplitCodeLines(settings = loadSettings()) {
+  const cap = carMaxCodeLines((key) => settings.get(key));
+  const found = settings.resolve('carSplitCodeLines');
+  const split = Number(found?.value ?? SPLIT_CODE_LINES);
+  if (!found || found.level === 'system') return Math.max(split, cap);
+  if (split < cap) throw new ConfigError(`RT_CAR_SPLIT_CODE_LINES is ${split}, from ${found.text}, below RT_CAR_MAX_CODE_LINES (${cap}): a car is split only above the line it is large at. Raise it to ${cap} or more, or take it out.`, 'RT_CAR_SPLIT_CODE_LINES');
+  return split;
+}
 
 const railgun = Object.fromEntries(PATH_CLASSES);
 

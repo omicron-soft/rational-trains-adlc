@@ -564,7 +564,7 @@ goes there.
 - **`RT_SYSTEM_REPO`** (`rational-trains.product.conf`, `owner/name` or
   `none`) is the product's to set
   ([settings](rational-trains-settings.md)), and kept as set, `none`
-  included. Unset is the public source, `omicron-soft/rational-trains-adlc`
+  included. Unset is the public source, `rational-delivery/rational-trains`
   (#1969): a new installation's system items go there. An existing one never
   reads it, since the 0.8.0 update writes `none` where it left the setting
   unset (#2001), so its items stay where they went.
@@ -580,10 +580,16 @@ goes there.
 The system lives in two repositories, and the code reads each name from one
 place, `lib/system-root.mjs`:
 
-- **The public source**, `PUBLIC_SOURCE`, `omicron-soft/rational-trains-adlc`:
+- **The public source**, `PUBLIC_SOURCE`, `rational-delivery/rational-trains`:
   the releases and their artifacts, the plugin's marketplace, the docs a
   person follows from a page or a line, the star, and a new installation's
-  system items.
+  system items. Its earlier name, `OLD_PUBLIC_SOURCES` (#2197), stays one of
+  the system's homes for `lib/plugin-refresh.mjs`, so an installation made at
+  it keeps refreshing; the 0.8.3 update moves a copy's record and its
+  marketplace from it to the new name, once, and a rollback moves them back.
+  An explicit `RT_SYSTEM_REPO` is never rewritten. Every comparison takes the
+  whole `owner/name`: the public source shares the factory's repository name
+  under another owner.
 - **The factory**, `FACTORY_REPO`, `omicron-soft/rational-trains`, private:
   the system's own trains and issues, its known-issues list, and every
   decision cited as `omicron-soft/rational-trains#N`. Its journal's repository
